@@ -179,6 +179,8 @@ const tri = {
   const out = (spec: unknown) => schemas.figureOutputSchema.parse({ summary: 's', spec });
   assert.ok(!text.includes('勾股定理') && !text.includes('"answer"'));
   assert.ok(prompts.figureUserText({ ...body, target: 'explanation' }).includes('勾股定理'));
+  assert.ok(!prompts.figureSystem('数学').includes('"type":"molecule"'));
+  assert.ok(prompts.figureSystem('').includes('"type":"molecule"'));
   const choice = { ...body, question: { ...body.question, options: [{label:'A',text:'5'}] } };
   const choiceValidator = makeFigureValidator(choice);
   for (const item of [{type:'segment',from:'B',to:'A',label:'5'}, {type:'text',at:'C',text:'AB=5'}]) {
