@@ -1,6 +1,8 @@
 import { useState } from 'react';
+import { downloadBlob, stamp } from '../../export/download';
 import { analyzeFigure, DIRS, LINE_STYLES, type CheckContext, type FigureIssue, type FigureSpec } from './dsl';
 import { renderFigureCanvas } from './render';
+import { renderFigureSvg } from './svg';
 
 const positions = { auto: '自动', N: '上', NE: '右上', E: '右', SE: '右下', S: '下', SW: '左下', W: '左', NW: '左上' };
 const strokes = { solid: '实线', dashed: '虚线', dotted: '点线' };
@@ -23,12 +25,16 @@ export function FigureTools({ spec, context, disabled, existing, onChange }: {
   const point = key?.startsWith('p') ? spec.points[index] : undefined;
   const segment = spec.items[index];
 
-  const apply = (next: FigureSpec) => {
+  const apply = (next: FigureSpec, download = false) => {
     setError('');
     try {
       const a = analyzeFigure(next, context);
       if (!a.spec || a.errors.length) return setError(a.errors.join('；'));
-      onChange(a.spec, renderFigureCanvas(a.spec), a.issues);
+      if (download) {
+        const svg = renderFigureSvg(a.spec);
+        const name = context.target === 'stem' ? '题图' : '解析图';
+        downloadBlob(new Blob([svg], { type: 'image/svg+xml;charset=utf-8' }), name + '-' + stamp() + '.svg');
+      } else onChange(a.spec, renderFigureCanvas(a.spec), a.issues);
     } catch (e) {
       setError(e instanceof Error ? e.message : '绘图失败');
     }
@@ -59,6 +65,7 @@ export function FigureTools({ spec, context, disabled, existing, onChange }: {
           )}
         </>
       )}
+      <button type="button" className="btn-plain btn-sm" disabled={disabled} onClick={() => apply(spec, true)}>导出 SVG</button>
       {error && <div className="notice error small" role="alert">{error}</div>}
     </div>
   );

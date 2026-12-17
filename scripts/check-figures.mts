@@ -283,6 +283,7 @@ const tri = {
 // ====================== 渲染器（记录型假 Canvas） ======================
 {
   const render = await import(src('figures/ai/render.ts'));
+  const { renderFigureSvg } = await import(src('figures/ai/svg.ts'));
   const makeCtx = () => {
     const calls: { m: string; a: unknown[] }[] = [];
     const texts: { t: string; x: number; y: number }[] = [];
@@ -324,14 +325,22 @@ const tri = {
     assert.ok(size.height >= 200 && size.height <= 1400, `${name} 高度 ${size.height}`);
     assert.ok(finite(calls), `${name}：所有绘图参数都是有限数`);
     assert.ok(calls.some((c) => c.m === 'stroke'), name);
+    const svg = renderFigureSvg(p.spec, makeCtx().ctx);
+    assert.ok(svg.includes('viewBox="0 0 ' + size.width + ' ' + size.height + '"'), name);
+    assert.ok(svg.includes('<path') && svg.includes('<text') && !/<image|data:image|<script|NaN|Infinity/.test(svg), name);
+    assert.equal((svg.match(/<g /g) ?? []).length, (svg.match(/<\/g>/g) ?? []).length);
     if (name === 'arc') {
+      assert.match(svg, /甲&amp;乙/);
+      assert.match(svg, /stroke-dasharray/);
       assert.ok(size.height > size.width, '大弧极值自动计入画布');
       const stretched = makeCtx();
       render.drawFigure(stretched.ctx, { ...p.spec, equalScale: false, view: { x: [-4,4], y: [-2,2] } });
       const args = stretched.calls.find(c => c.m === 'ellipse')!.a;
       assert.ok(Math.abs(Number(args[5]) + Math.PI / 4) < 1e-9, '椭圆参数角使用原始坐标');
     }
+    if (name === 'circle') assert.match(svg, /A[\d. ]+A[\d. ]+/);
   }
+  ok('原生 SVG 与画布尺寸一致，弧线极值、非等比端点、整圆、文字转义、虚线和嵌套裁剪');
   // 点名斜体、下标；直角顶点 C 的标签放在三角形外侧（左下）
   const { ctx, texts } = makeCtx();
   render.drawFigure(ctx, parseFigureSpec(tri).spec);
