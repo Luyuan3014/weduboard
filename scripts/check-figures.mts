@@ -304,6 +304,9 @@ const tri = {
   const finite = (calls: { m: string; a: unknown[] }[]) => calls.every((c) => c.a.every((v) => typeof v !== 'number' || Number.isFinite(v)));
   const specs: Record<string, unknown> = {
     geometry: tri,
+    arc: { version: 1, kind: 'geometry', points: [{id:'O',at:[0,0]}, {id:'P',at:[1,1]}, {id:'Q',at:[1,-1]}],
+      items: [{type:'arc',center:'O',from:'P',to:'Q',style:'dashed'}, {type:'text',at:'O',text:'甲&乙'}] },
+    circle: { version: 1, kind:'geometry', points:[{id:'O',at:[0,0]}], items:[{type:'circle',center:'O',radius:2,fill:'hatch'}] },
     coordinate: { version: 1, kind: 'coordinate', view: { x: [-4, 4], y: [-4, 4] }, axes: { x: { label: 'x' }, y: { label: 'y' }, grid: true }, points: [{ id: 'O', at: [0, 0], label: '' }, { id: 'P', onGraph: '1/x', x: 1 }], items: [{ type: 'function', expr: '1/x', label: 'y=1/x' }, { type: 'function', expr: 'tan(x)' }, { type: 'area', expr: 'x^2', domain: [0, 1] }, { type: 'ray', from: 'O', through: 'P' }] },
     solid: { version: 1, kind: 'solid', points: [{ id: 'A', at3: [0, 0, 0] }, { id: 'B', at3: [2, 0, 0] }, { id: 'C', at3: [2, 2, 0] }, { id: 'D', at3: [0, 2, 0] }, { id: 'A1', at3: [0, 0, 2] }, { id: 'B1', at3: [2, 0, 2] }, { id: 'C1', at3: [2, 2, 2] }, { id: 'D1', at3: [0, 2, 2] }], items: [{ type: 'polygon', points: ['A', 'B', 'B1', 'A1'] }, { type: 'polygon', points: ['A1', 'B1', 'C1', 'D1'] }, { type: 'segment', from: 'B', to: 'C' }, { type: 'segment', from: 'C', to: 'C1' }, { type: 'segment', from: 'A', to: 'D', style: 'dashed' }, { type: 'segment', from: 'D', to: 'C', style: 'dashed' }, { type: 'segment', from: 'D', to: 'D1', style: 'dashed' }] },
     numberline: { version: 1, kind: 'numberline', numberLine: { min: -3, max: 4, step: 1, points: [{ value: 2, hollow: true }], ranges: [{ to: 2, toOpen: true }, { from: -1 }] } },
@@ -321,6 +324,13 @@ const tri = {
     assert.ok(size.height >= 200 && size.height <= 1400, `${name} 高度 ${size.height}`);
     assert.ok(finite(calls), `${name}：所有绘图参数都是有限数`);
     assert.ok(calls.some((c) => c.m === 'stroke'), name);
+    if (name === 'arc') {
+      assert.ok(size.height > size.width, '大弧极值自动计入画布');
+      const stretched = makeCtx();
+      render.drawFigure(stretched.ctx, { ...p.spec, equalScale: false, view: { x: [-4,4], y: [-2,2] } });
+      const args = stretched.calls.find(c => c.m === 'ellipse')!.a;
+      assert.ok(Math.abs(Number(args[5]) + Math.PI / 4) < 1e-9, '椭圆参数角使用原始坐标');
+    }
   }
   // 点名斜体、下标；直角顶点 C 的标签放在三角形外侧（左下）
   const { ctx, texts } = makeCtx();

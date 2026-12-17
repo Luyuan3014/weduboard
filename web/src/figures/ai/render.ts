@@ -10,7 +10,7 @@ export const FIGURE_RENDER_WIDTH = 1200;
 export type Ctx = Pick<
   CanvasRenderingContext2D,
   | 'save' | 'restore' | 'beginPath' | 'closePath' | 'moveTo' | 'lineTo' | 'arc' | 'ellipse' | 'rect' | 'quadraticCurveTo'
-  | 'stroke' | 'fill' | 'clip' | 'fillRect' | 'fillText' | 'measureText' | 'setLineDash' | 'translate' | 'rotate'
+  | 'stroke' | 'fill' | 'clip' | 'fillRect' | 'fillText' | 'measureText' | 'setLineDash'
 > & {
   lineWidth: number;
   strokeStyle: string | CanvasGradient | CanvasPattern;
@@ -37,6 +37,8 @@ const boxesOverlap = (a: Box, b: Box) => a.x < b.x + b.w && a.x + a.w > b.x && a
 
 function segHitsBox(s: Seg, b: Box): boolean {
   const [p, q] = s;
+  if (Math.max(p.x, q.x) < b.x || Math.min(p.x, q.x) > b.x + b.w ||
+      Math.max(p.y, q.y) < b.y || Math.min(p.y, q.y) > b.y + b.h) return false;
   const inside = (v: Vec) => v.x >= b.x && v.x <= b.x + b.w && v.y >= b.y && v.y <= b.y + b.h;
   if (inside(p) || inside(q)) return true;
   const edges: Seg[] = [
@@ -224,6 +226,18 @@ function rectCorners(it: Extract<ItemSpec, { type: 'rect' }>, r: Resolved): Vec[
   return [rot(0, 0), rot(w, 0), rot(w, h), rot(0, h)];
 }
 
+function arcGeometry(it: Extract<ItemSpec, { type: 'arc' }>, r: Resolved) {
+  const center = r.pts.get(it.center)!;
+  const a = r.pts.get(it.from)!;
+  const b = r.pts.get(it.to)!;
+  const radius = dist(center, a);
+  const start = Math.atan2(a.y - center.y, a.x - center.x);
+  let end = Math.atan2(b.y - center.y, b.x - center.x);
+  if (end < start) end += 2 * Math.PI;
+  const at = (t: number) => ({ x: center.x + radius * Math.cos(t), y: center.y + radius * Math.sin(t) });
+  return { center, radius, start, end, at };
+}
+
 function sceneLayout(spec: FigureSpec, r: Resolved, W: number): Layout {
   const U = W / 400;
   const hasAxes = !!spec.axes;
@@ -240,6 +254,10 @@ function sceneLayout(spec: FigureSpec, r: Resolved, W: number): Layout {
         const c = r.pts.get(it.center)!;
         const rad = it.radius !== undefined ? evalConst(it.radius) : dist(c, r.pts.get(it.through!)!);
         vs.push({ x: c.x - rad, y: c.y - rad }, { x: c.x + rad, y: c.y + rad });
+      } else if (it.type === 'arc') {
+        const { start, end, at } = arcGeometry(it, r);
+        const quarter = Math.PI / 2;
+        for (let k = Math.ceil(start / quarter); k * quarter <= end; k++) vs.push(at(k * quarter));
       } else if (it.type === 'rect') vs.push(...rectCorners(it, r));
       else if (SUBJECT_ITEMS.has(it.type)) vs.push(...subjectExtent(it, r));
       else if (it.type === 'text' && typeof it.at !== 'string') vs.push({ x: evalConst(it.at[0]), y: evalConst(it.at[1]) });
@@ -310,6 +328,8 @@ function strokeStyle(ctx: Ctx, U: number, it: { style?: string; color?: string; 
 }
 
 function hatch(ctx: Ctx, U: number, box: Box, cross = false) {
+  // 图元可以远大于显式视窗，限制纹理规模以免卡住主线程。
+  if ((box.w + 2 * box.h) / U > 8000) throw new Error('阴影范围过大，请扩大可视范围或缩小图形。');
   ctx.save();
   ctx.clip();
   ctx.strokeStyle = '#555555';
@@ -394,26 +414,30 @@ class Labeler {
     const m = measureRich(this.ctx, runs, size);
     const p = norm(pref);
     const pd = p.x === 0 && p.y === 0 ? { x: 0.7071, y: -0.7071 } : p;
-    const cands: Vec[] = [];
-    if (opts.fixed) cands.push(pd);
-    else
-      for (let k = 0; k < 16; k++) {
-        const a = Math.atan2(pd.y, pd.x) + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * (Math.PI / 8);
-        cands.push({ x: Math.cos(a), y: Math.sin(a) });
-      }
-    let best: { box: Box; c: Vec; score: number } | null = null;
-    cands.forEach((d, idx) => {
+    const preferred = Math.atan2(pd.y, pd.x);
+    let best: { box: Box; c: Vec; score: number } | undefined;
+    // 第一圈全部有冲突时才向外寻找空位。手动指定的方向优先保留。
+    for (let idx = 0; idx < (opts.fixed ? 1 : 32); idx++) {
+      let score = idx * 0.6;
+      if (best && score >= best.score) break;
+      const k = idx % 16;
+      const a = preferred + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * (Math.PI / 8);
+      const d = { x: Math.cos(a), y: Math.sin(a) };
       const ext = Math.abs(d.x) * (m.w / 2) + Math.abs(d.y) * (m.h / 2);
-      const c = { x: anchor.x + d.x * (gap + ext), y: anchor.y + d.y * (gap + ext) };
+      const distance = gap + ext + (idx >= 16 ? size * 0.9 : 0);
+      const c = { x: anchor.x + d.x * distance, y: anchor.y + d.y * distance };
+      if (opts.fixed) {
+        c.x = Math.max(2 + m.w / 2, Math.min(this.W - 2 - m.w / 2, c.x));
+        c.y = Math.max(2 + m.h / 2, Math.min(this.H - 2 - m.h / 2, c.y));
+      }
       const box = { x: c.x - m.w / 2, y: c.y - m.h / 2, w: m.w, h: m.h };
       const shrink = { x: box.x + 1, y: box.y + 1, w: box.w - 2, h: box.h - 2 };
-      let score = idx * 0.6;
       for (const b of this.placed) if (boxesOverlap(shrink, b)) score += 40;
       for (const s of this.obstacles) if (segHitsBox(s, shrink)) score += 12;
-      if (box.x < 2 || box.y < 2 || box.x + box.w > this.W - 2 || box.y + box.h > this.H - 2) score += 60;
+      if (box.x < 2 || box.y < 2 || box.x + box.w > this.W - 2 || box.y + box.h > this.H - 2) score += 200;
       if (!best || score < best.score) best = { box, c, score };
-    });
-    const b = best as unknown as { box: Box; c: Vec };
+    }
+    const b = best!;
     this.placed.push(b.box);
     drawRich(this.ctx, runs, b.c.x, b.c.y, size, opts.color ?? INK.black);
     return b.box;
@@ -447,7 +471,7 @@ function drawScene(ctx: Ctx, spec: FigureSpec, r: Resolved, W: number) {
   const ticks = (min: number, max: number, step: number) => {
     const out: number[] = [];
     if (!(step > 0) || (max - min) / step > 200) return out;
-    for (let v = Math.ceil(min / step - 1e-9) * step; v <= max + 1e-9; v += step) out.push(Math.abs(v) < 1e-9 ? 0 : v);
+    for (let v = Math.ceil(min / step - 1e-9) * step; v <= max + step * 1e-9 && out.length <= 200; v += step) out.push(Math.abs(v) < 1e-9 ? 0 : v);
     return out;
   };
   if (ax?.grid) {
@@ -653,17 +677,14 @@ function drawScene(ctx: Ctx, spec: FigureSpec, r: Resolved, W: number) {
         break;
       }
       case 'arc': {
-        const o = r.pts.get(it.center)!;
-        const a = r.pts.get(it.from)!;
-        const b = r.pts.get(it.to)!;
-        const rad = dist(o, a);
-        const c = toPx(o);
-        const a1 = Math.atan2(-(a.y - o.y) * L.sy, (a.x - o.x) * L.sx);
-        const a2 = Math.atan2(-(b.y - o.y) * L.sy, (b.x - o.x) * L.sx);
+        const { center, radius, start, end, at } = arcGeometry(it, r);
+        const c = toPx(center);
         strokeStyle(ctx, U, it);
         ctx.beginPath();
-        ctx.ellipse(c.x, c.y, rad * L.sx, rad * L.sy, 0, a1, a2, true);
+        ctx.ellipse(c.x, c.y, radius * L.sx, radius * L.sy, 0, -start, -end, true);
         ctx.stroke();
+        const step = (end - start) / 24;
+        for (let k = 0; k < 24; k++) labeler.obstacles.push([toPx(at(start + k * step)), toPx(at(start + (k + 1) * step))]);
         link(it.center, it.from);
         link(it.center, it.to);
         break;
@@ -725,6 +746,7 @@ function drawScene(ctx: Ctx, spec: FigureSpec, r: Resolved, W: number) {
         line(ctx, a, b);
         ctx.lineWidth = 0.8 * U;
         const len = dist(a, b);
+        if (len > 8000 * U) throw new Error('地面线超出绘图范围，请检查坐标。');
         ctx.beginPath();
         for (let t = 2 * U; t < len - U; t += 4 * U) {
           const s = { x: a.x + d.x * t, y: a.y + d.y * t };
@@ -923,6 +945,7 @@ function drawScene(ctx: Ctx, spec: FigureSpec, r: Resolved, W: number) {
     const dot = p.dot ?? (isCoord ? 'solid' : 'none');
     if (dot === 'none') continue;
     const v = P(p.id);
+    labeler.placed.push({ x: v.x - 2 * U, y: v.y - 2 * U, w: 4 * U, h: 4 * U });
     ctx.beginPath();
     ctx.arc(v.x, v.y, 1.9 * U, 0, Math.PI * 2);
     ctx.fillStyle = dot === 'hollow' ? '#ffffff' : INK.black;
@@ -1213,11 +1236,13 @@ export function subjectExtent(it: ItemSpec, r: Resolved): Vec[] {
 
 /** 顶棚 / 固定点：一条短线 + 斜线阴影 */
 function drawCeiling(ctx: Ctx, U: number, a: Vec, b: Vec) {
+  if (b.x - a.x > 8000 * U) throw new Error('支架超出绘图范围，请检查坐标。');
   line(ctx, a, b);
   ctx.save();
   ctx.lineWidth = 0.8 * U;
   ctx.beginPath();
-  for (let x = a.x + 2 * U; x < b.x; x += 3.5 * U) {
+  for (let dx = 2 * U; dx < b.x - a.x; dx += 3.5 * U) {
+    const x = a.x + dx;
     ctx.moveTo(x, a.y);
     ctx.lineTo(x - 3 * U, a.y - 3.5 * U);
   }
@@ -1443,7 +1468,7 @@ function drawNumberLine(ctx: Ctx, spec: FigureSpec, W: number, H: number) {
   arrowHead(ctx, U, { x: x1 + 10 * U, y: yAxis }, { x: 1, y: 0 }, INK.black);
   const every = nl.labelEvery ?? 1;
   let k = 0;
-  for (let v = Math.ceil(min / step - 1e-9) * step; v <= max + 1e-9; v += step, k++) {
+  for (let v = Math.ceil(min / step - 1e-9) * step; v <= max + step * 1e-9 && k <= 60; v += step, k++) {
     const x = X(v);
     line(ctx, { x, y: yAxis }, { x, y: yAxis - 2.6 * U });
     if (k % every === 0) drawRich(ctx, richRuns(fmtNum(v)), x, yAxis + 8 * U, 11 * U, INK.black);
@@ -1488,6 +1513,10 @@ const PIE_FILLS: ('white' | 'light' | 'hatch' | 'dark' | 'cross')[] = ['white', 
 function fillShape(ctx: Ctx, U: number, kind: 'white' | 'light' | 'hatch' | 'dark' | 'cross', box: Box) {
   ctx.fillStyle = kind === 'light' ? '#cfcfcf' : kind === 'dark' ? '#5c5c5c' : '#ffffff';
   ctx.fill();
+  // hatch 会换掉当前路径，Canvas 的 restore 无法恢复路径。
+  ctx.strokeStyle = INK.black;
+  ctx.lineWidth = U;
+  ctx.stroke();
   if (kind === 'hatch') hatch(ctx, U, box);
   if (kind === 'cross') hatch(ctx, U, box, true);
 }
@@ -1515,9 +1544,6 @@ function drawChart(ctx: Ctx, spec: FigureSpec, W: number, H0: number) {
       ctx.save();
       fillShape(ctx, U, PIE_FILLS[i % PIE_FILLS.length], { x: cx - R, y: cy - R, w: 2 * R, h: 2 * R });
       ctx.restore();
-      ctx.strokeStyle = INK.black;
-      ctx.lineWidth = 1 * U;
-      ctx.stroke();
       const mid = a + sweep / 2;
       const pct = `${Math.round((v / total) * 1000) / 10}%`;
       const text = ch.valueLabels === false ? ch.categories[i] : `${ch.categories[i]} ${pct}`;
@@ -1529,7 +1555,8 @@ function drawChart(ctx: Ctx, spec: FigureSpec, W: number, H0: number) {
   }
   const n = ch.categories.length;
   const maxV = Math.max(...ch.series.flatMap((s) => s.values), 0);
-  const step = ch.yStep ?? niceStep(maxV || 1, 5);
+  const span = ch.yMax ?? (maxV || 1);
+  const step = ch.yStep && span / ch.yStep <= 60 ? ch.yStep : niceStep(span, 5);
   const top = ch.yMax ?? Math.max(step, Math.ceil((maxV * 1.05) / step) * step);
   const legendH = ch.series.length > 1 ? 16 * U : 0;
   const yLabelW = Math.max(...[0, top].map((v) => fmtNum(v).length)) * size * 0.55 + 6 * U;
@@ -1540,7 +1567,8 @@ function drawChart(ctx: Ctx, spec: FigureSpec, W: number, H0: number) {
   const Y = (v: number) => bottom - (v / top) * (bottom - plotTop);
   // 网格（浅）与轴
   ctx.setLineDash([]);
-  for (let v = 0; v <= top + 1e-9; v += step) {
+  for (let k = 0; k <= Math.min(100, top / step + 1e-9); k++) {
+    const v = k * step;
     const y = Y(v);
     ctx.strokeStyle = v === 0 ? INK.black : '#dddddd';
     ctx.lineWidth = (v === 0 ? 1.2 : 0.6) * U;
@@ -1572,9 +1600,6 @@ function drawChart(ctx: Ctx, spec: FigureSpec, W: number, H0: number) {
         ctx.save();
         fillShape(ctx, U, SERIES_FILLS[si], box);
         ctx.restore();
-        ctx.strokeStyle = INK.black;
-        ctx.lineWidth = 0.9 * U;
-        ctx.stroke();
         if (ch.valueLabels) drawRich(ctx, richRuns(fmtNum(v)), x + bw / 2, y - 6 * U, size * 0.9, INK.black);
       });
     });
@@ -1611,9 +1636,6 @@ function drawChart(ctx: Ctx, spec: FigureSpec, W: number, H0: number) {
         ctx.save();
         fillShape(ctx, U, SERIES_FILLS[si], box);
         ctx.restore();
-        ctx.strokeStyle = INK.black;
-        ctx.lineWidth = 0.9 * U;
-        ctx.stroke();
         x -= 8 * U;
       } else {
         ctx.strokeStyle = INK.black;
