@@ -25,6 +25,7 @@ import { checkInstruction, figureTimings, FIGURE_INSTRUCTION_MAX, makeAiMeta, ma
 import { analyzeFigure, localFigure, type FigureSpec } from './dsl';
 import { FigureSketch } from './FigureSketch';
 import { FigureDrawingAnim } from './FigureDrawingAnim';
+import { FigureTools } from './FigureTools';
 import { boardFigureCandidate, buildSketchRequest, buildSourceFigureRequest, nearbyText, sourceFigureConditions, sourceStem, type BoardFigureCandidate, type BoardFigureMeta } from './boardFigure';
 import { confirmedOfSource, placeSketchFigure, placeSourceFigure, renderSpec } from './boardFigureOps';
 
@@ -118,6 +119,7 @@ export function FigureStudio({
   }, [req]);
 
   const chk = checkInstruction(instruction, req.mode === 'source' ? 'stem' : 'explanation');
+  const editable = result?.engine === 'spec' ? result : !result && engine === 'spec' ? existing?.figure : undefined;
   const basePrev = result?.engine === 'spec' ? result.spec : prevSpec;
   const reference = req.mode === 'source' ? referenceImage : sketch?.url;
   const imageModelName = aiReady.imageModel ?? null;
@@ -362,6 +364,16 @@ export function FigureStudio({
               </>
             ) : (
               <div className="studio-empty">点「生成」开始</div>
+            )}
+            {editable?.spec && busy !== 'gen' && (
+              <FigureTools spec={editable.spec} disabled={!!busy} existing={!result}
+                context={confirmed ? { target: 'stem', givenText: sourceStem(confirmed) || sourceFigureConditions(confirmed) } : { target: 'explanation' }}
+                onChange={(spec, canvas, issues) => {
+                  setResult({ ok: true, engine: 'spec', spec, canvas, issues, at: Date.now(),
+                    summary: editable.summary, assumptions: editable.assumptions, instruction: editable.instruction ?? '', timings: '本机编辑 · 未调用模型' });
+                  setChecked(false);
+                  setError(null);
+                }} />
             )}
           </section>
         </div>

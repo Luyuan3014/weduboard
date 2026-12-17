@@ -28,6 +28,7 @@ import {
 import { analyzeFigure, localFigure, type FigureSpec } from './dsl';
 import { FigureSketch } from './FigureSketch';
 import { FigureDrawingAnim } from './FigureDrawingAnim';
+import { FigureTools } from './FigureTools';
 import { renderFigureCanvas } from './render';
 
 type SpecOk = Extract<FigureCandidate, { ok: true }> & {
@@ -226,6 +227,7 @@ export function AiFigurePanel({ card, parentFigures = [], target, aiReady, onAtt
   const strict = result?.engine === 'spec' ? result.issues.filter((i) => i.level === 'strict') : [];
   const info = result?.engine === 'spec' ? result.issues.filter((i) => i.level === 'info') : [];
   const what = target === 'stem' ? '题图' : '解析图';
+  const editable = result?.engine === 'spec' ? result : !result && engine === 'spec' ? current?.ai : undefined;
 
   return (
     <div className="fig-ai">
@@ -388,6 +390,15 @@ export function AiFigurePanel({ card, parentFigures = [], target, aiReady, onAtt
         <p className="muted small">写一句调整要求后点「按要求调整」，可修改{baseLabel}。</p>
       ) : null}
 
+      {editable?.spec && busy !== 'gen' && (
+        <FigureTools spec={editable.spec} context={{ target, givenText: q.stem }} disabled={!!busy} existing={!result}
+          onChange={(spec, canvas, issues) => {
+            setResult({ ok: true, engine: 'spec', spec, canvas, issues, at: Date.now(),
+              summary: editable.summary, assumptions: editable.assumptions, instruction: editable.instruction ?? '', timings: '本机编辑 · 未调用模型' });
+            setChecked(false);
+            setError(null);
+          }} />
+      )}
       <label className="field-label small">
         {engine === 'image' ? '画面与风格要求（可选，一句话）' : result || baseSpec ? '调整要求（可选，一句话）' : '补充要求（可选）'}
         <textarea

@@ -581,6 +581,9 @@ div.pending .menu-check { padding: 4px 0; }
 /* ---------- AI 生图 ---------- */
 .fig-ai { display: flex; flex-direction: column; gap: 10px; }
 .fig-ai-preview { display: flex; flex-direction: column; gap: 8px; }
+.fig-local-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.fig-local-tools select.field { width: auto; max-width: 100%; font-size: 12px; padding: 5px 8px; }
+.fig-local-tools .notice { width: 100%; }
 .fig-ai-canvas { width: 100%; height: auto; max-height: 320px; object-fit: contain; border: 1px solid var(--line); border-radius: 10px; background: #fff; align-self: flex-start; }
 .fig-ai-list { margin: 2px 0 0; padding-left: 18px; }
 .fig-ai .field-label { display: flex; flex-direction: column; gap: 4px; }
