@@ -235,7 +235,8 @@ export interface FigureResponse {
 export async function generateFigure(input: FigureRequestInput, signal: AbortSignal): Promise<FigureResponse> {
   assertNotTutorial();
   try {
-    const res = await fetch('/api/figure', { method: 'POST', headers: headers(), body: JSON.stringify(input), signal });
+    const question = input.target === 'stem' ? { ...input.question, answer: '', explanation: '' } : input.question;
+    const res = await fetch('/api/figure', { method: 'POST', headers: headers(), body: JSON.stringify({ ...input, question }), signal });
     if (!res.ok) throw await readError(res);
     return (await res.json()) as FigureResponse;
   } catch (e) {

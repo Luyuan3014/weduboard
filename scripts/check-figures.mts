@@ -134,6 +134,27 @@ const tri = {
   ok('一致性检查：直角/等长/平行/角度标注与坐标矛盾 → strict；题图出现题干没有的数值（如答案）→ 提醒，解析图不提醒');
 }
 
+{
+  const stem = '如图，在 Rt△ABC 中，∠C=90°，AC=3，BC=4，求 AB 的长。';
+  const req = { target: 'stem' as const, subject: '数学', question: { stem }, instruction: '', figureConditions: '' };
+  const wrong = { ...tri, points: [{id:'A',at:[1,4]}, {id:'B',at:[0,0]}, {id:'C',at:[6,0]}, {id:'D',at:[2,0]}], items: [{type:'polygon', points:['A','B','C']}] };
+  for (const givenText of ['D 是 BC 的中点', '点 $D$ 为线段 $BC$ 的中点。', '取CB中点D，连接AD']) {
+    assert.match(analyzeFigure(wrong, { target: 'explanation', givenText }).errors.join(), /中点/);
+  }
+  for (const givenText of ['求证：D 是 BC 的中点。', 'D是否为BC的中点？', '若D是BC的中点']) {
+    assert.deepEqual(analyzeFigure(wrong, { target: 'stem', givenText }).errors, []);
+  }
+  for (const givenText of ['已知AB=BC', '$AB\\perp BC$', 'AB∥BC'])
+    assert.match(analyzeFigure(wrong, { target:'stem', givenText }).errors.join(), /题干条件/);
+  assert.deepEqual(analyzeFigure(tri, { target:'stem', givenText:'AC⊥BC，求证：AB=AC' }).errors, []);
+  assert.match(analyzeFigure(tri, { target:'stem', givenText:'求∠ACB的大小。' }).errors.join(), /直角符号/);
+  const arc = { ...tri, points: [{id:'O',at:[0,0]}, {id:'A',at:[2,0]}, {id:'B',at:[0,3]}], items: [{type:'arc',center:'O',from:'A',to:'B'}] };
+  assert.match(analyzeFigure(arc, req).errors.join(), /圆弧/);
+  arc.points[2].at = [0,2];
+  assert.deepEqual(analyzeFigure(arc, req).errors, []);
+  ok('拦截错误中点和不共圆的弧端点');
+}
+
 // ====================== 后端：校验器、Schema、提示词隔离 ======================
 {
   const { makeFigureValidator } = await import(srv('routes/figure.ts'));
@@ -156,6 +177,20 @@ const tri = {
   assert.ok(prompts.FIGURE_SYSTEM.includes('target = "stem"') && prompts.FIGURE_SYSTEM.includes('cannotDraw'));
 
   const out = (spec: unknown) => schemas.figureOutputSchema.parse({ summary: 's', spec });
+  assert.ok(!text.includes('勾股定理') && !text.includes('"answer"'));
+  assert.ok(prompts.figureUserText({ ...body, target: 'explanation' }).includes('勾股定理'));
+  const choice = { ...body, question: { ...body.question, options: [{label:'A',text:'5'}] } };
+  const choiceValidator = makeFigureValidator(choice);
+  for (const item of [{type:'segment',from:'B',to:'A',label:'5'}, {type:'text',at:'C',text:'AB=5'}]) {
+    const leak = { ...tri, items: [...tri.items, item] };
+    assert.match(choiceValidator(out(leak), 0).join(), /所求量/);
+    assert.match(choiceValidator(out(leak), 1).join(), /所求量/);
+    assert.deepEqual(makeFigureValidator({ ...choice, target: 'explanation' })(out(leak), 0), []);
+  }
+  const angle = { ...tri, items: [...tri.items, { type:'angle', from:'B', vertex:'A', to:'C', label:'53°' }] };
+  assert.match(analyzeFigure(angle, { target:'stem', givenText:'求 $\\angle CAB$ 的度数。' }).errors.join(), /所求量/);
+  assert.deepEqual(analyzeFigure(angle, { target:'stem', givenText:'求∠CAB的角平分线与BC的交点。' }).errors, []);
+  ok('选项含答案仍拦截逆序边、独立文字及角度泄题，提示词隔离答案');
   const skew = structuredClone(tri);
   skew.points[1].at = [0.5, 3];
   const v = makeFigureValidator(body);

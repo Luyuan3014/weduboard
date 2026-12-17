@@ -83,10 +83,6 @@ export function buildFigureRequest(
   };
 }
 
-export function givenTextOf(q: Pick<Question, 'stem' | 'options'>): string {
-  return [q.stem, ...q.options.map((o) => o.text)].join('\n');
-}
-
 export type FigureCandidate =
   | { ok: true; spec: FigureSpec; summary: string; assumptions: string[]; issues: FigureIssue[] }
   | { ok: false; message: string };
@@ -94,14 +90,15 @@ export type FigureCandidate =
 /** 前端再校验一次（与后端同一份代码）：不合法的描述绝不渲染；一致性提醒以前端计算为准。 */
 export function candidateFromResponse(res: FigureResponse, q: Pick<Question, 'stem' | 'options'>, target: FigureTarget): FigureCandidate {
   if (res.cannotDraw) return { ok: false, message: `AI 认为这道题的图无法用绘图描述表达：${res.reason || '未说明原因'}。可以在白板上画图后用「白板选中内容」挂图。` };
-  const a = analyzeFigure(res.spec, { target, givenText: givenTextOf(q) });
+  const a = analyzeFigure(res.spec, { target, givenText: q.stem });
   if (!a.spec || a.errors.length) return { ok: false, message: `AI 返回的绘图描述不合法，已丢弃：${a.errors.slice(0, 3).join('；')}` };
   return { ok: true, spec: a.spec, summary: res.summary ?? '', assumptions: (res.assumptions ?? []).slice(0, 8), issues: a.issues };
 }
 
 /** 题目当前文字下重新检查一张已有的 AI 图（题干被改过时提醒）。 */
 export function recheckIssues(spec: FigureSpec, q: Pick<Question, 'stem' | 'options'>, target: FigureTarget): FigureIssue[] {
-  return analyzeFigure(spec, { target, givenText: givenTextOf(q) }).issues;
+  const a = analyzeFigure(spec, { target, givenText: q.stem });
+  return [...a.errors.map(message => ({ level: 'strict' as const, message })), ...a.issues];
 }
 
 export function makeAiMeta(c: Extract<FigureCandidate, { ok: true }>, target: FigureTarget, instruction: string, generatedAt: number, checkedAt: number): AiFigureMeta {

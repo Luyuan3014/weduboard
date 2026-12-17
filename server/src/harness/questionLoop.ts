@@ -105,7 +105,7 @@ export async function synthesizeAutoFigureForQuestion(
     });
     if (out.cannotDraw || !out.spec) return undefined;
     const analyzed = analyzeFigure(out.spec, { target: 'stem', givenText: givenTextOf(figReq.question) });
-    if (analyzed.errors.length) return undefined;
+    if (analyzed.errors.length || analyzed.issues.length) return undefined;
     return {
       cannotDraw: false,
       reason: '',

@@ -37,7 +37,7 @@ function waitForJob(job: Job): Promise<unknown> {
 }
 
 export function givenTextOf(q: FigureRequest['question']): string {
-  return [q.stem, ...q.options.map((o) => o.text)].join('\n');
+  return q.stem;
 }
 
 /**

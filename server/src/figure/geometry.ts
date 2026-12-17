@@ -96,8 +96,11 @@ export function resolveFigure(spec: FigureSpec): Resolved {
       else if ('at3' in p) {
         v = obliqueProject(evalConst(p.at3[0]), evalConst(p.at3[1]), evalConst(p.at3[2]));
         projected.add(p.id);
-      } else if ('midpoint' in p) v = mul(add(g(p.midpoint[0]), g(p.midpoint[1])), 0.5);
-      else if ('along' in p) v = add(g(p.along[0]), mul(sub(g(p.along[1]), g(p.along[0])), evalConst(p.t)));
+      } else if ('midpoint' in p) {
+        const [a, b] = p.midpoint.map(g);
+        if (dist(a, b) < 1e-9) errors.push('中点 ' + p.id + '：线段两端点重合');
+        v = mul(add(a, b), 0.5);
+      } else if ('along' in p) v = add(g(p.along[0]), mul(sub(g(p.along[1]), g(p.along[0])), evalConst(p.t)));
       else if ('foot' in p) v = foot(g(p.foot), g(p.line[0]), g(p.line[1]));
       else if ('reflect' in p) v = sub(mul(foot(g(p.reflect), g(p.line[0]), g(p.line[1])), 2), g(p.reflect));
       else if ('intersect' in p) {
@@ -137,6 +140,16 @@ export function resolveFigure(spec: FigureSpec): Resolved {
     if (pointDeps(p).some((d) => projected.has(d))) projected.add(p.id);
   }
   for (const it of spec.items) {
+    if (it.type === 'arc') {
+      const o = pts.get(it.center)!;
+      const a = pts.get(it.from)!;
+      const b = pts.get(it.to)!;
+      const r1 = dist(o, a), r2 = dist(o, b);
+      if (Math.min(r1, r2, dist(a, b)) < 1e-9) errors.push('圆弧 ' + it.from + it.to + ' 的圆心与两端点必须互异');
+      else if (Math.abs(r1 - r2) > Math.max(r1, r2) * 1e-4)
+        errors.push('圆弧 ' + it.from + it.to + ' 的两端点到圆心 ' + it.center + ' 的距离不等，请按同一半径构造');
+    }
+    if (it.type === 'ray' && dist(pts.get(it.from)!, pts.get(it.through)!) < 1e-9) errors.push('射线的起点与经过点重合');
     if (it.type === 'circle' && it.radius !== undefined && !(evalConst(it.radius) > 0)) errors.push(`circle（圆心 ${it.center}）：半径必须为正数`);
     if (it.type === 'circle' && it.through && dist(pts.get(it.center)!, pts.get(it.through)!) < 1e-9) errors.push(`circle（圆心 ${it.center}）：经过的点与圆心重合`);
     if ((it.type === 'segment' || it.type === 'spring' || it.type === 'component' || it.type === 'surface') && dist(pts.get(it.from)!, pts.get(it.to)!) < 1e-9)
@@ -197,7 +210,7 @@ function parseLabelValue(label: string): number | null {
 export interface CheckContext {
   /** 题图（stem）还是解析图（explanation） */
   target: 'stem' | 'explanation';
-  /** 题干 + 选项文字：题图上出现的数值应能在这里找到 */
+  /** 只取题干，选项可能包含所求的数值 */
   givenText?: string;
 }
 
@@ -258,7 +271,7 @@ export function checkFigure(spec: FigureSpec, r: Resolved, ctx: CheckContext): F
     const stray = new Set<string>();
     for (const l of labels) for (const n of labelNumbers(l.replace(/_\{?\d+\}?/g, ''))) if (!given.has(n)) stray.add(n);
     if (stray.size)
-      out.push({ level: 'info', message: `题图上的数值 ${[...stray].join('、')} 没有出现在题干/选项中：可能泄露答案，或是题干没有给出的条件，请核对` });
+      out.push({ level: 'info', message: `题图上的数值 ${[...stray].join('、')} 没有出现在题干中，可能泄露答案或添加了额外条件，请核对` });
   }
   return out;
 }

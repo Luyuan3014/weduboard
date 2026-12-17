@@ -1,5 +1,6 @@
 // AI 题图绘图描述语言的公共入口（前后端共用，无依赖）。
 import { checkFigure, resolveFigure, type CheckContext, type FigureIssue, type Resolved } from './geometry.js';
+import { conditionErrors } from './conditions.js';
 import { parseFigureSpec, type FigureSpec } from './spec.js';
 
 export * from './expr.js';
@@ -21,5 +22,6 @@ export function analyzeFigure(raw: unknown, ctx: CheckContext): FigureAnalysis {
   if (!p.spec) return { errors: p.errors, issues: [] };
   const resolved = resolveFigure(p.spec);
   if (resolved.errors.length) return { spec: p.spec, resolved, errors: resolved.errors.slice(0, 12), issues: [] };
-  return { spec: p.spec, resolved, errors: [], issues: checkFigure(p.spec, resolved, ctx) };
+  const errors = conditionErrors(p.spec, resolved, ctx).slice(0, 12);
+  return { spec: p.spec, resolved, errors, issues: checkFigure(p.spec, resolved, ctx) };
 }

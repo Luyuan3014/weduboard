@@ -22,7 +22,7 @@ import { prefs } from '../../ai/genSession';
 import { setCardQuestion } from '../../cards/cardOps';
 import { createFigureAsset, dataUrlToCanvas } from '../figureAssets';
 import { checkInstruction, FIGURE_INSTRUCTION_MAX, makeAiMeta, makeImageAiMeta } from './aiFigure';
-import type { FigureSpec } from './dsl';
+import { analyzeFigure, type FigureSpec } from './dsl';
 import { FigureSketch } from './FigureSketch';
 import { FigureDrawingAnim } from './FigureDrawingAnim';
 import { boardFigureCandidate, buildSketchRequest, buildSourceFigureRequest, nearbyText, sourceFigureConditions, sourceStem, type BoardFigureCandidate, type BoardFigureMeta } from './boardFigure';
@@ -216,6 +216,10 @@ export function FigureStudio({
       if (how === 'attach' && req.mode === 'sketch' && req.attachCardId) {
         const card = store.getCard(req.attachCardId);
         if (!card) throw new Error('题卡已被删除');
+        if (result.engine === 'spec') {
+          const a = analyzeFigure(result.spec, { target: 'stem', givenText: card.question.stem });
+          if (a.errors.length) throw new Error(a.errors.join('；'));
+        }
         const ref = await createFigureAsset(result.canvas, { origin: 'ai', originRef: card.id });
         ref.ai = result.engine === 'image'
           ? makeImageAiMeta(result, 'stem', result.instruction, result.at, Date.now())

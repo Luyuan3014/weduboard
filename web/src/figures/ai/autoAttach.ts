@@ -9,7 +9,7 @@ import { renderFigureCanvas } from './render';
 export async function materializeAutoFigure(question: Question, autoFigure?: FigureResponse): Promise<Question> {
   if (!autoFigure || typeof document === 'undefined') return question;
   const cand = candidateFromResponse(autoFigure, question, 'stem');
-  if (!cand.ok) return question;
+  if (!cand.ok || cand.issues.length) return question;
   try {
     const canvas = renderFigureCanvas(cand.spec);
     const now = Date.now();

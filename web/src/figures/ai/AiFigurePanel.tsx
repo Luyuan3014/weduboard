@@ -22,11 +22,10 @@ import {
   FIGURE_INSTRUCTION_MAX,
   makeAiMeta,
   makeImageAiMeta,
-  recheckIssues,
   type FigureCandidate,
   type FigureTarget,
 } from './aiFigure';
-import type { FigureSpec } from './dsl';
+import { analyzeFigure, type FigureSpec } from './dsl';
 import { FigureSketch } from './FigureSketch';
 import { FigureDrawingAnim } from './FigureDrawingAnim';
 import { renderFigureCanvas } from './render';
@@ -185,13 +184,16 @@ export function AiFigurePanel({ card, parentFigures = [], target, aiReady, onAtt
     if (!result || !checked || busy) return;
     setBusy('save');
     try {
+      const check = result.engine === 'spec' ? analyzeFigure(result.spec, { target, givenText: q.stem }) : undefined;
+      if (check?.errors.length) {
+        setChecked(false);
+        return setError(check.errors.join('；'));
+      }
       const ref = await createFigureAsset(result.canvas, { origin: 'ai', originRef: card.id });
       if (result.engine === 'image') {
         ref.ai = makeImageAiMeta({ prompt: result.prompt, model: result.model, summary: result.summary }, target, result.instruction, result.at, Date.now());
       } else {
-        // 采用前按题目当前文字再检查一次（老师可能刚改过题干）
-        const issues = recheckIssues(result.spec, q, target);
-        ref.ai = makeAiMeta({ ...result, issues }, target, result.instruction, result.at, Date.now());
+        ref.ai = makeAiMeta({ ...result, issues: check!.issues }, target, result.instruction, result.at, Date.now());
       }
       if (scale !== 1) ref.scale = scale;
       onAttach(target, ref);
