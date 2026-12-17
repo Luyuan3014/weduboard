@@ -72,7 +72,7 @@ if (!configured) {
       requestId: 'smoke_local_01', target: 'stem', subject: '数学',
       question: { type: '解答', stem: '如图，在 Rt△ABC 中，∠C=90°，AC=3，BC=4，求 AB。', options: [], answer: '5', explanation: '勾股定理', knowledgePoints: [] },
     });
-    if (r.status !== 200 || r.body.spec?.kind !== 'geometry') throw new Error(`${r.status} ${JSON.stringify(r.body)}`);
+    if (r.status !== 200 || r.body?.timing?.calls !== 0 || r.body.spec?.kind !== 'geometry') throw new Error(`${r.status} ${JSON.stringify(r.body)}`);
   });
   await check('POST /api/figure 复杂题（未配置模型 → 503）', async () => {
     const r = await post('/api/figure', {

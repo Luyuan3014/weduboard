@@ -18,6 +18,7 @@ import {
   buildFigureRequest,
   candidateFromResponse,
   checkInstruction,
+  figureTimings,
   FIGURE_INSTRUCTION_MAX,
   makeAiMeta,
   makeImageAiMeta,
@@ -31,6 +32,7 @@ import { renderFigureCanvas } from './render';
 
 type SpecOk = Extract<FigureCandidate, { ok: true }> & {
   engine: 'spec';
+  timings: string;
   canvas: HTMLCanvasElement;
   instruction: string;
   at: number;
@@ -85,6 +87,7 @@ export function AiFigurePanel({ card, parentFigures = [], target, aiReady, onAtt
   const [useStem, setUseStem] = useState(true);
   const stemBase = engine === 'spec' && target === 'explanation' && !parentId && sketch === undefined
     && stemAi?.spec && ['geometry', 'solid', 'coordinate', 'diagram'].includes(stemAi.spec.kind) ? stemAi.spec : undefined;
+  const [progress, setProgress] = useState('');
   const [busy, setBusy] = useState<null | 'gen' | 'save'>(null);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<Ok | null>(null);
@@ -119,6 +122,8 @@ export function AiFigurePanel({ card, parentFigures = [], target, aiReady, onAtt
     const ac = new AbortController();
     abort.current = ac;
     setBusy('gen');
+    setProgress('正在准备绘图资料…');
+    setChecked(false);
     setError(null);
     try {
       let referenceImage = sketch;
@@ -130,6 +135,7 @@ export function AiFigurePanel({ card, parentFigures = [], target, aiReady, onAtt
       const referenceKind = parent ? 'parent' as const : undefined;
       if (engine === 'image') {
         const base = buildFigureRequest(card, target, { requestId: uid('ig'), instruction });
+        setProgress('正在等待生图模型返回图片…');
         const res = await generateImageFigure(
           {
             requestId: base.requestId,
@@ -145,7 +151,10 @@ export function AiFigurePanel({ card, parentFigures = [], target, aiReady, onAtt
           },
           ac.signal,
         );
+        if (ac.signal.aborted) return;
+        setProgress('正在读取图片…');
         const canvas = await dataUrlToCanvas(res.imageDataUrl);
+        if (ac.signal.aborted) return;
         setResult({
           engine: 'image',
           canvas,
@@ -155,13 +164,16 @@ export function AiFigurePanel({ card, parentFigures = [], target, aiReady, onAtt
           instruction,
           at: Date.now(),
         });
-        setChecked(false);
       } else {
         const extendStem = mode === 'fresh' && useStem && !!stemBase;
         const previous = mode === 'adjust' ? prevSpec : extendStem ? stemBase : undefined;
         const input = buildFigureRequest(card, target, { requestId: uid('fg'), instruction, previous });
+        setProgress('正在提交绘图请求…');
         const res: FigureResponse = mode === 'fresh' && local ? local
-          : await generateFigure({ ...input, extendStem, referenceImage, referenceKind, parentSpec }, ac.signal);
+          : await generateFigure({ ...input, extendStem, referenceImage, referenceKind, parentSpec }, ac.signal, setProgress);
+        if (ac.signal.aborted) return;
+        setProgress('正在本机校验并绘制…');
+        const started = performance.now();
         const c = candidateFromResponse(res, q, target);
         if (!c.ok) {
           setError(c.message);
@@ -172,11 +184,10 @@ export function AiFigurePanel({ card, parentFigures = [], target, aiReady, onAtt
           setError(canvas);
           return;
         }
-        setResult({ ...c, engine: 'spec', canvas, instruction, at: Date.now() });
-        setChecked(false);
+        setResult({ ...c, engine: 'spec', canvas, instruction, at: Date.now(), timings: figureTimings(res.timing, started) });
       }
     } catch (e) {
-      if (e instanceof ApiFailure && e.code === 'ABORTED') return;
+      if (ac.signal.aborted || (e instanceof ApiFailure && e.code === 'ABORTED')) return;
       const f = e instanceof ApiFailure ? e : new ApiFailure('ERROR', e instanceof Error ? e.message : String(e));
       setError(`${f.message}${friendlyHint(f.code) ? ' ' + friendlyHint(f.code) : ''}`);
       showModelError({ task: engine === 'image' ? 'AI 生图配图' : 'AI 矢量配图', error: f });
@@ -336,12 +347,13 @@ export function AiFigurePanel({ card, parentFigures = [], target, aiReady, onAtt
       )}
 
       {busy === 'gen' ? (
-        <FigureDrawingAnim engine={engine} onStop={() => abort.current?.abort()} />
+        <FigureDrawingAnim message={progress} engine={engine} onStop={() => abort.current?.abort()} />
       ) : result ? (
         <div className="fig-ai-preview">
           <PreviewCanvas canvas={result.canvas} scale={scale} />
           <FigureSizeControl value={scale} onChange={setScale} disabled={!!busy} label={`${what}尺寸`} />
           {result.summary && <p className="small">{result.summary}</p>}
+          {result.engine === 'spec' && <small className="muted">{result.timings}</small>}
           {result.engine === 'image' ? (
             <details className="fig-prompt-details">
               <summary>查看生图提示词（{result.model}）</summary>

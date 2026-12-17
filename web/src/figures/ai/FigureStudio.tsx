@@ -15,13 +15,13 @@ import { MathText } from '../../ui/MathText';
 import { Icon } from '../../ui/icons';
 import { SegGroup } from '../../ui/Segmented';
 import { ui, type StudioReq } from '../../ui/uiStore';
-import { ApiFailure, friendlyHint, generateFigure, generateImageFigure, generateSketchFigure, type ImageFigureAspect } from '../../ai/api';
+import { ApiFailure, friendlyHint, generateFigure, generateImageFigure, generateSketchFigure, type FigureResponse, type ImageFigureAspect } from '../../ai/api';
 import { showModelError } from '../../ui/ModelErrorDialog';
 import { buildSnapshot, canvasToDataUrl, composeSnapshot, hashString } from '../../ai/snapshot';
 import { prefs } from '../../ai/genSession';
 import { setCardQuestion } from '../../cards/cardOps';
 import { createFigureAsset, dataUrlToCanvas } from '../figureAssets';
-import { checkInstruction, FIGURE_INSTRUCTION_MAX, makeAiMeta, makeImageAiMeta } from './aiFigure';
+import { checkInstruction, figureTimings, FIGURE_INSTRUCTION_MAX, makeAiMeta, makeImageAiMeta } from './aiFigure';
 import { analyzeFigure, localFigure, type FigureSpec } from './dsl';
 import { FigureSketch } from './FigureSketch';
 import { FigureDrawingAnim } from './FigureDrawingAnim';
@@ -29,7 +29,7 @@ import { boardFigureCandidate, buildSketchRequest, buildSourceFigureRequest, nea
 import { confirmedOfSource, placeSketchFigure, placeSourceFigure, renderSpec } from './boardFigureOps';
 
 type Notify = (m: string, k?: 'info' | 'error') => void;
-type SpecOk = Extract<BoardFigureCandidate, { ok: true }> & { engine: 'spec'; canvas: HTMLCanvasElement; instruction: string; at: number };
+type SpecOk = Extract<BoardFigureCandidate, { ok: true }> & { engine: 'spec'; timings: string; canvas: HTMLCanvasElement; instruction: string; at: number };
 type ImageOk = { engine: 'image'; canvas: HTMLCanvasElement; prompt: string; model: string; summary: string; instruction: string; at: number };
 type Ok = SpecOk | ImageOk;
 
@@ -65,6 +65,7 @@ export function FigureStudio({
   const [referenceImage, setReferenceImage] = useState<string>();
   const [aspect, setAspect] = useState<ImageFigureAspect>('4:3');
   const [instruction, setInstruction] = useState('');
+  const [progress, setProgress] = useState('');
   const [busy, setBusy] = useState<null | 'gen' | 'save'>(null);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<Ok | null>(null);
@@ -98,7 +99,7 @@ export function FigureStudio({
       if (existing?.figure?.origin === 'sketch' && existing.figure.sketchHash) {
         const url = await db.getSnapshot(existing.figure.sketchHash).catch(() => undefined);
         if (alive) setSketch(url ? { url, text: existing.figure.nearbyText ?? '' } : null);
-        if (!url && alive) setError('找不到当时的草图快照，只能按上一版绘图描述调整（写一句调整要求）。');
+        if (!url && alive) setError('找不到当时的草图快照，请重新圈选草图。');
         return;
       }
       const els = store.getElements(req.sketchIds);
@@ -133,6 +134,8 @@ export function FigureStudio({
     const ac = new AbortController();
     abort.current = ac;
     setBusy('gen');
+    setProgress('正在准备绘图资料…');
+    setChecked(false);
     setError(null);
     const p = prefs.params();
     try {
@@ -155,31 +158,38 @@ export function FigureStudio({
               },
               figureConditions: '',
             };
+        setProgress('正在等待生图模型返回图片…');
         const res = await generateImageFigure({ ...input, aspect, referenceImage: reference }, ac.signal);
+        if (ac.signal.aborted) return;
+        setProgress('正在读取图片…');
         const canvas = await dataUrlToCanvas(res.imageDataUrl);
+        if (ac.signal.aborted) return;
         setResult({ engine: 'image', canvas, prompt: res.prompt, model: res.model, summary: res.summary, instruction, at: Date.now() });
-        setChecked(false);
         return;
       }
-      let c: BoardFigureCandidate;
+      let res: FigureResponse;
+      let givenText = '';
+      setProgress('正在提交绘图请求…');
       if (req.mode === 'source') {
         if (!confirmed) throw new ApiFailure('NO_SOURCE', '这段原题还没有识别确认过的文字：先圈选它出题（或在识别核对时配图）。');
         const input = buildSourceFigureRequest({ requestId: uid('fg'), confirmed, type: req.type, subject: req.subject ?? p.subject, grade: req.grade ?? p.grade, instruction, previous: mode === 'adjust' ? basePrev : undefined });
-        const res = mode === 'fresh' && local ? local : await generateFigure({ ...input, referenceImage }, ac.signal);
-        c = boardFigureCandidate(res, 'source', [input.question.stem].join('\n'));
+        givenText = input.question.stem;
+        res = mode === 'fresh' && local ? local : await generateFigure({ ...input, referenceImage }, ac.signal, setProgress);
       } else {
-        if (!sketch && !(mode === 'adjust' && basePrev)) throw new ApiFailure('NO_SKETCH', '草图快照还没准备好，请稍候。');
-        const input = buildSketchRequest({ requestId: uid('sk'), image: sketch?.url ?? '', nearbyText: sketch?.text, subject: p.subject, grade: p.grade, instruction, previous: mode === 'adjust' ? basePrev : undefined });
-        const res = await generateSketchFigure(input, ac.signal);
-        c = boardFigureCandidate(res, 'sketch');
+        if (!sketch) throw new ApiFailure('NO_SKETCH', '草图快照未就绪，请重新圈选。');
+        const input = buildSketchRequest({ requestId: uid('sk'), image: sketch.url, nearbyText: sketch.text, subject: p.subject, grade: p.grade, instruction, previous: mode === 'adjust' ? basePrev : undefined });
+        res = await generateSketchFigure(input, ac.signal, setProgress);
       }
+      if (ac.signal.aborted) return;
+      setProgress('正在本机校验并绘制…');
+      const started = performance.now();
+      const c = boardFigureCandidate(res, req.mode, givenText);
       if (!c.ok) return setError(c.message);
       const canvas = renderSpec(c.spec);
       if (typeof canvas === 'string') return setError(canvas);
-      setResult({ ...c, engine: 'spec', canvas, instruction, at: Date.now() });
-      setChecked(false);
+      setResult({ ...c, engine: 'spec', canvas, instruction, at: Date.now(), timings: figureTimings(res.timing, started) });
     } catch (e) {
-      if (e instanceof ApiFailure && e.code === 'ABORTED') return;
+      if (ac.signal.aborted || (e instanceof ApiFailure && e.code === 'ABORTED')) return;
       const f = e instanceof ApiFailure ? e : new ApiFailure('ERROR', e instanceof Error ? e.message : String(e));
       setError(`${f.message}${friendlyHint(f.code) ? ' ' + friendlyHint(f.code) : ''}`);
       if (f.code !== 'NO_SOURCE' && f.code !== 'NO_SKETCH') {
@@ -312,11 +322,12 @@ export function FigureStudio({
           <section className="studio-col is-result">
             <div className="studio-label">绘图结果</div>
             {busy === 'gen' ? (
-              <FigureDrawingAnim engine={engine} onStop={() => abort.current?.abort()} />
+              <FigureDrawingAnim message={progress} engine={engine} onStop={() => abort.current?.abort()} />
             ) : result ? (
               <>
                 <CanvasView canvas={result.canvas} label="AI 图预览" />
                 {result.summary && <p className="small">{result.summary}</p>}
+                {result.engine === 'spec' && <small className="muted">{result.timings}</small>}
                 {result.engine === 'image' ? (
                   <details className="fig-prompt-details">
                     <summary>查看生图提示词（{result.model}）</summary>

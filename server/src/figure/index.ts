@@ -8,6 +8,13 @@ export * from './expr.js';
 export * from './spec.js';
 export * from './geometry.js';
 
+export interface FigureTiming {
+  modelMs: number;
+  repairMs: number;
+  checkMs: number;
+  calls: number;
+}
+
 export interface FigureAnalysis {
   spec?: FigureSpec;
   resolved?: Resolved;

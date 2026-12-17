@@ -10,6 +10,18 @@ export const FIGURE_INSTRUCTION_MAX = 200;
 
 export type FigureTarget = 'stem' | 'explanation';
 
+export function figureTimings(t: FigureResponse['timing'], started: number) {
+  const ms = (n: number) => n >= 1000 ? (n / 1000).toFixed(1) + ' 秒' : n < 1 ? '不足 1 毫秒' : Math.round(n) + ' 毫秒';
+  const parts = [];
+  if (t?.calls) {
+    parts.push('模型请求 ' + t.calls + ' 次', '首次生成 ' + ms(t.modelMs));
+    if (t.repairMs > 0) parts.push('修正 ' + ms(t.repairMs));
+    parts.push('服务端校验 ' + ms(t.checkMs));
+  }
+  parts.push('本机校验与绘制 ' + ms(performance.now() - started));
+  return parts.join(' · ');
+}
+
 export interface InstructionCheck {
   errors: string[];
   notes: string[];

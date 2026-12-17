@@ -25,6 +25,7 @@ import { recordTokens, reserveModelCall } from './usage.js';
 export interface LlmCtx {
   identity: string;
   signal: AbortSignal;
+  onPhase?: (phase: 'waiting' | 'receiving' | 'checking' | 'repairing' | 'retrying') => void;
 }
 
 type Content = string | ({ type: 'text'; text: string } | { type: 'image_url'; image_url: { url: string; detail?: string } })[];
@@ -466,7 +467,8 @@ async function rawCall(
     reserveModelCall(ctx.identity);
     tries++;
     let r: CallResult;
-    const activity = startModelActivity(ctx.identity, ep.model);
+    if (tries > 1) ctx.onPhase?.('retrying');
+    const activity = startModelActivity(ctx.identity, ep.model, false, () => ctx.onPhase?.('receiving'));
     try {
       r = await requestOnce(ctx, body, ep, opts.sessionId, activity);
       activity.usage(r.usage);
@@ -562,7 +564,9 @@ export async function chatJson<S extends z.ZodTypeAny>(ctx: LlmCtx, o: JsonCallO
   const sessionId = randomUUID();
   let lastErrors: string[] = [];
   for (let attempt = 0; attempt < 2; attempt++) {
+    ctx.onPhase?.(attempt ? 'repairing' : 'waiting');
     const raw = await rawCall(ctx, messages, { sessionId, schemaName: o.schemaName, jsonSchema, maxTokens: o.maxTokens, role: o.role });
+    ctx.onPhase?.('checking');
     let errors: string[] = [];
     try {
       const parsed = o.schema.safeParse(extractJson(raw));

@@ -58,6 +58,9 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     } else full(res, JSON.stringify(v));
   };
   switch (body.model) {
+    case 'rule-figure':
+      return ok({ spec: { version: 1, kind: 'geometry', points: [{ id:'A', at:[0,0] }, { id:'B', at:[5,0] }],
+        items: [{ type:'segment', from:'A', to:'B', label: k === 1 ? '5' : '?' }] } });
     case 'stream-basic': {
       const s = sse(res);
       s.raw(': keep-alive\n\n');
@@ -472,6 +475,61 @@ try {
     config.ai.stream = true;
     L.resetLlmCompat();
     ok('非流式：WEDUBOARD_AI_STREAM=false 时一次性返回，分段数组与思考字段同样处理；网关忽略 stream 回 JSON 也能解析；重试规则相同');
+  }
+
+  {
+    const { default: fastify } = await import('fastify');
+    const { registerFigure } = await import(srv('routes/figure.ts'));
+    const app = fastify({ forceCloseConnections: true });
+    registerFigure(app);
+    const url = await app.listen({ port: 0, host: '127.0.0.1' }) + '/api/figure';
+    const input = {
+      requestId: 'local_test01', subject: '数学', target: 'stem',
+      question: { type: '解答', stem: '如图，在 Rt△ABC 中，∠C=90°，AC=3，BC=4，求 AB。', options: [{label:'A',text:'5'}], answer: '5', explanation: '仅限教师', knowledgePoints: [] },
+    };
+    const post = (data: unknown, stream = false, signal?: AbortSignal) => fetch(url, {
+      method: 'POST', body: JSON.stringify(data), signal,
+      headers: { 'content-type': 'application/json', accept: stream ? 'text/event-stream' : 'application/json', 'x-access-code': config.accessCodes[0] ?? '' },
+    });
+    try {
+      config.ai.model = 'rule-figure';
+      const local = await (await post(input)).json();
+      assert.equal(local.timing.calls, 0);
+      assert.equal(reqs('rule-figure').length, 0);
+      const remote = { ...input, requestId: 'rule_test_02', instruction: '标出点名' };
+      const stream = await post(remote, true);
+      assert.match(stream.headers.get('content-type')!, /event-stream/);
+      const text = await stream.text();
+      assert.deepEqual([...text.matchAll(/"phase":"(\w+)"/g)].map(m => m[1]), ['waiting', 'receiving', 'checking', 'repairing', 'receiving', 'checking']);
+      const result = JSON.parse(/event: done\ndata: (.+)/.exec(text)![1]);
+      assert.equal(result.timing.calls, 2);
+      assert.ok(result.timing.modelMs > 0 && result.timing.repairMs > 0 && result.timing.checkMs > 0);
+      assert.equal(result.spec.items[0].label, '?');
+      assert.ok(!JSON.stringify(reqs('rule-figure')[0].body).includes('仅限教师'));
+      assert.deepEqual((await (await post(remote)).json()).spec, result.spec);
+      assert.equal(reqs('rule-figure').length, 2);
+      config.ai.model = '404';
+      const bad = await (await post({ ...remote, requestId:'rule_test_03' }, true)).text();
+      assert.match(bad, /event: error/);
+      assert.ok(!bad.includes('event: done'));
+      config.ai.model = 'slow-forever';
+      const stop = new AbortController();
+      const pending = await post({ ...remote, requestId:'rule_test_04' }, true, stop.signal);
+      const reader = pending.body!.getReader();
+      let received = '';
+      while (!received.includes('receiving')) {
+        const part = await reader.read();
+        assert.ok(!part.done);
+        received += new TextDecoder().decode(part.value);
+      }
+      assert.ok(!received.includes('checking'));
+      stop.abort();
+      for (let i = 0; i < 50 && !reqs('slow-forever').at(-1)?.closedEarly; i++) await sleep(20);
+      assert.ok(reqs('slow-forever').at(-1)?.closedEarly);
+      ok('规则绘图接口：本地零调用，按真实请求进度修复泄题，分段计时、幂等 JSON、错误和取消上游');
+    } finally {
+      await app.close();
+    }
   }
 
   // ====================== 路由时长与模型超时一致 ======================

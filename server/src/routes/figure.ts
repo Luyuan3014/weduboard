@@ -5,7 +5,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { identify } from '../auth.js';
 import { aiRouteTimeoutMs } from '../config.js';
 import { ApiError } from '../errors.js';
-import { analyzeFigure, localFigure, parseFigureSpec, type FigureSpec } from '../figure/index.js';
+import { analyzeFigure, localFigure, parseFigureSpec, type FigureSpec, type FigureTiming } from '../figure/index.js';
 import { cancelJob, createJob, findByKey, finish, type Job } from '../jobs.js';
 import { generateFigureWithImageModel } from '../imageGen.js';
 import { describeVisionCapability } from '../harness/modelRouter.js';
@@ -21,6 +21,7 @@ export interface FigureResult {
   summary: string;
   assumptions: string[];
   spec?: FigureSpec;
+  timing?: FigureTiming;
   /** 一致性提醒（前端会用同一套代码重新计算） */
   issues: { level: 'strict' | 'info'; message: string }[];
 }
@@ -109,21 +110,56 @@ async function runFigure(req: FastifyRequest, reply: FastifyReply, body: FigureR
     cancelJob(job);
   }, aiRouteTimeoutMs());
   const res = reply.raw;
+  const stream = req.headers.accept?.includes('text/event-stream');
+  if (stream) {
+    reply.hijack();
+    res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-store, no-transform', 'X-Accel-Buffering': 'no' });
+  }
+  const ping = stream ? setInterval(() => { if (!res.destroyed) res.write(': ping\n\n'); }, 15000) : undefined;
   res.once('close', () => {
     if (!res.writableFinished) cancelJob(job);
+    clearInterval(ping);
   });
+  const send = (event: string, data: unknown) => {
+    if (stream && !res.destroyed) res.write('event: ' + event + '\ndata: ' + JSON.stringify(data) + '\n\n');
+  };
+  const timing: FigureTiming = { modelMs: 0, repairMs: 0, checkMs: 0, calls: 0 };
+  let bucket: 'modelMs' | 'repairMs' | 'checkMs' = 'checkMs';
+  let start = performance.now();
+  const measure = () => {
+    const now = performance.now();
+    timing[bucket] += now - start;
+    start = now;
+  };
+  const onPhase: LlmCtx['onPhase'] = phase => {
+    measure();
+    if (phase === 'waiting' || phase === 'repairing' || phase === 'retrying') timing.calls++;
+    if (phase === 'checking') bucket = 'checkMs';
+    if (phase === 'waiting') bucket = 'modelMs';
+    if (phase === 'repairing') bucket = 'repairMs';
+    send('progress', { phase, repairing: bucket === 'repairMs' });
+  };
   try {
-    const result: FigureResult = local || await generateRuleFigure({ identity, signal: job.controller.signal }, body);
+    const result: FigureResult = local || await generateRuleFigure({ identity, signal: job.controller.signal, onPhase }, body);
     if (job.controller.signal.aborted) throw new ApiError('JOB_CANCELLED', '已停止绘图。', 499);
+    measure();
+    result.timing = timing;
     job.result = result;
     finish(job, 'done');
-    return result;
+    if (!stream) return result;
+    send('done', result);
   } catch (e) {
+    measure();
     finish(job, 'failed');
-    if (timedOut) throw new ApiError('JOB_TIMEOUT', '规则绘图超时，请重试。', 504);
-    throw e;
+    const err = timedOut ? new ApiError('JOB_TIMEOUT', '规则绘图超时，请重试。', 504) : e;
+    if (!stream) throw err;
+    const failure = err instanceof ApiError ? err : new ApiError('INTERNAL', '规则绘图失败。', 500);
+    send('error', { code: failure.code, message: failure.message, status: failure.status });
   } finally {
+    clearInterval(ping);
     clearTimeout(timer);
+    if (stream && !res.destroyed) res.end();
+    req.log.info({ timing, status: job.status }, 'figure timing');
   }
 }
 

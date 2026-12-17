@@ -1,7 +1,7 @@
 // 前端 → 自家后端 /api。前端不持有任何模型密钥；只可能携带老师输入的体验码。
 import { store } from '../board/store';
 import type { ConfirmedUnderstanding, GenParams, HealthInfo, Question, Recognition, UsageInfo } from './types';
-import type { FigureSpec } from '../figures/ai/dsl';
+import type { FigureSpec, FigureTiming } from '../figures/ai/dsl';
 
 export class ApiFailure extends Error {
   code: string;
@@ -172,7 +172,11 @@ export async function generateStream(input: GenerateInput, signal: AbortSignal, 
     throw networkFailure(e);
   }
   if (!res.ok || !res.body) throw await readError(res);
-  const reader = res.body.getReader();
+  return readEvents(res.body, onEvent, '连接中断，已保留已生成的完整题目。');
+}
+
+async function readEvents<T>(body: ReadableStream<Uint8Array>, onEvent: (e: T) => void, interrupted: string) {
+  const reader = body.getReader();
   const dec = new TextDecoder();
   let buf = '';
   let finished = false;
@@ -195,16 +199,16 @@ export async function generateStream(input: GenerateInput, signal: AbortSignal, 
         const parsed = JSON.parse(data.join('\n'));
         if (ev === 'error') {
           finished = true;
-          throw new ApiFailure(parsed.code ?? 'ERROR', parsed.message ?? '出题失败');
+          throw new ApiFailure(parsed.code ?? 'ERROR', parsed.message ?? '请求失败', parsed.status);
         }
         if (ev === 'done') finished = true;
-        onEvent({ event: ev, data: parsed } as GenEvent);
+        onEvent({ event: ev, data: parsed } as T);
       }
     }
   } catch (e) {
     throw networkFailure(e);
   }
-  if (!finished) throw new ApiFailure('NETWORK', '连接中断，已保留已生成的完整题目。');
+  if (!finished) throw new ApiFailure('NETWORK', interrupted);
 }
 
 export interface FigureRequestInput {
@@ -229,20 +233,45 @@ export interface FigureResponse {
   summary: string;
   assumptions: string[];
   spec?: unknown;
+  timing?: FigureTiming;
   issues: { level: 'strict' | 'info'; message: string }[];
 }
 
-/** AI 生图（规则矢量图）：返回绘图描述（JSON），由前端校验与渲染。 */
-export async function generateFigure(input: FigureRequestInput, signal: AbortSignal): Promise<FigureResponse> {
+const figurePhases = {
+  waiting: '正在等待模型响应…',
+  receiving: '正在接收模型输出…',
+  checking: '正在校验绘图描述和题目条件…',
+  repairing: '首次校验未通过，正在请求模型修正…',
+  retrying: '正在重试模型请求…',
+};
+type FigureEvent =
+  | { event: 'progress'; data: { phase: keyof typeof figurePhases; repairing: boolean } }
+  | { event: 'done'; data: FigureResponse };
+
+async function requestRuleFigure(url: string, input: unknown, signal: AbortSignal, progress?: (message: string) => void): Promise<FigureResponse> {
   assertNotTutorial();
   try {
-    const question = input.target === 'stem' ? { ...input.question, answer: '', explanation: '' } : input.question;
-    const res = await fetch('/api/figure', { method: 'POST', headers: headers(), body: JSON.stringify({ ...input, question }), signal });
-    if (!res.ok) throw await readError(res);
-    return (await res.json()) as FigureResponse;
+    const res = await fetch(url, { method: 'POST', headers: { ...headers(), Accept: 'text/event-stream' }, body: JSON.stringify(input), signal });
+    if (!res.ok || !res.body) throw await readError(res);
+    // 兼容旧服务端及幂等请求返回的 JSON。
+    if (!res.headers.get('content-type')?.includes('text/event-stream')) return await res.json();
+    let result: FigureResponse | undefined;
+    await readEvents<FigureEvent>(res.body, e => {
+      if (e.event === 'done') result = e.data;
+      if (e.event === 'progress' && !signal.aborted) {
+        progress?.(e.data.repairing && e.data.phase === 'receiving' ? '正在接收修正后的模型输出…' : figurePhases[e.data.phase]);
+      }
+    }, '绘图连接中断，请重新生成。');
+    if (!result) throw new ApiFailure('NETWORK', '未收到完整的绘图结果。');
+    return result;
   } catch (e) {
     throw networkFailure(e);
   }
+}
+
+export function generateFigure(input: FigureRequestInput, signal: AbortSignal, progress?: (message: string) => void) {
+  const question = input.target === 'stem' ? { ...input.question, answer: '', explanation: '' } : input.question;
+  return requestRuleFigure('/api/figure', { ...input, question }, signal, progress);
 }
 
 export type ImageFigureAspect = '4:3' | '1:1' | '16:9';
@@ -280,15 +309,8 @@ export async function generateImageFigure(input: ImageFigureRequestInput, signal
 }
 
 /** 手绘转图：发送草图快照与图旁文字，返回绘图描述（同 AI 生图的校验与渲染）。 */
-export async function generateSketchFigure(input: import('../figures/ai/boardFigure').SketchRequestInput, signal: AbortSignal): Promise<FigureResponse> {
-  assertNotTutorial();
-  try {
-    const res = await fetch('/api/figure/sketch', { method: 'POST', headers: headers(), body: JSON.stringify(input), signal });
-    if (!res.ok) throw await readError(res);
-    return (await res.json()) as FigureResponse;
-  } catch (e) {
-    throw networkFailure(e);
-  }
+export function generateSketchFigure(input: import('../figures/ai/boardFigure').SketchRequestInput, signal: AbortSignal, progress?: (message: string) => void) {
+  return requestRuleFigure('/api/figure/sketch', input, signal, progress);
 }
 
 /** 补全知识点：为没有知识点的题目推断 1–4 个（只发题干与选项）。 */

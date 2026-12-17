@@ -25,7 +25,7 @@ export function subscribeModelActivity(identity: string, send: Listener) {
 }
 
 // 仅在内存中维护计数。并发时优先展示最近发起的调用，完成后回到仍在运行的调用。
-export function startModelActivity(identity: string, model: string, image = false) {
+export function startModelActivity(identity: string, model: string, image = false, onFirstOutput?: () => void) {
   // 未启用体验码的单机工作台也显示本地知识图谱的后台任务。
   if (identity === 'auto-kg' && !authRequired()) identity = 'local-dev';
   const calls = active.get(identity) ?? new Set<Activity>();
@@ -58,6 +58,7 @@ export function startModelActivity(identity: string, model: string, image = fals
   return {
     delta(text: string) {
       if (!text) return;
+      if (state.phase === 'waiting') onFirstOutput?.();
       state.phase = 'streaming';
       // 仅用于流式预览。ASCII 约四字符一个 Token，中文约一字一个，不参与用量或计费。
       for (const char of text) approximate += char.charCodeAt(0) < 128 ? 0.25 : 1;
