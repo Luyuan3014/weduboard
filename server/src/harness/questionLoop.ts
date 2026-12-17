@@ -1,5 +1,4 @@
 // 教研 Harness 核心命题闭环（Generator -> Verifier -> Self-Repair -> Auto-Figure）。
-import { analyzeFigure } from '../figure/index.js';
 import type { LlmCtx } from '../llm.js';
 import { chatJson } from '../llm.js';
 import {
@@ -10,16 +9,13 @@ import {
   bankUserText,
   branchUserText,
   composeUserText,
-  figureSystem,
-  figureUserText,
   generateUserText,
   withSubjectGenerate,
   type BankRefPromptItem,
 } from '../prompts.js';
-import { givenTextOf, makeFigureValidator, type FigureResult } from '../routes/figure.js';
+import { generateRuleFigure, type FigureResult } from '../routes/figure.js';
 import {
   checkQuestionShape,
-  figureOutputSchema,
   questionOutputSchema,
   type FigureRequest,
   type GenerateRequest,
@@ -95,25 +91,9 @@ export async function synthesizeAutoFigureForQuestion(
   };
 
   try {
-    const out = await chatJson(llmCtx, {
-      role: 'reasoning',
-      system: figureSystem(opts.subject),
-      userText: figureUserText(figReq),
-      schema: figureOutputSchema,
-      schemaName: 'figure_spec',
-      validate: makeFigureValidator(figReq),
-    });
-    if (out.cannotDraw || !out.spec) return undefined;
-    const analyzed = analyzeFigure(out.spec, { target: 'stem', givenText: givenTextOf(figReq.question) });
-    if (analyzed.errors.length || analyzed.issues.length) return undefined;
-    return {
-      cannotDraw: false,
-      reason: '',
-      summary: out.summary,
-      assumptions: out.assumptions,
-      spec: analyzed.spec,
-      issues: analyzed.issues,
-    };
+    const result = await generateRuleFigure(llmCtx, figReq);
+    if (result.cannotDraw || !result.spec || result.issues.length) return undefined;
+    return result;
   } catch {
     // 自动配图失败绝不中断题目本身产出，降级为常规「待补图」状态
     return undefined;
