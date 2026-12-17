@@ -192,7 +192,13 @@ const tri = {
   const angle = { ...tri, items: [...tri.items, { type:'angle', from:'B', vertex:'A', to:'C', label:'53°' }] };
   assert.match(analyzeFigure(angle, { target:'stem', givenText:'求 $\\angle CAB$ 的度数。' }).errors.join(), /所求量/);
   assert.deepEqual(analyzeFigure(angle, { target:'stem', givenText:'求∠CAB的角平分线与BC的交点。' }).errors, []);
-  ok('选项含答案仍拦截逆序边、独立文字及角度泄题，提示词隔离答案');
+  const extend = makeFigureValidator({ ...choice, target: 'explanation', previous: tri, extendStem: true });
+  const delta = out({ points: [{ id:'A', at:[99,99] }, { id:'D', midpoint:['A','B'] }], items: [{type:'segment',from:'C',to:'D',style:'dashed'}] });
+  assert.deepEqual(extend(delta, 0), []);
+  assert.deepEqual(delta.spec.points.slice(0, 3), parseFigureSpec(tri).spec.points);
+  assert.equal(delta.spec.items.length, tri.items.length + 1);
+  assert.equal(tri.points.length, 3);
+  ok('选项含答案仍拦截逆序边、独立文字及角度泄题，提示词隔离答案，增补解析图保留原坐标');
   const skew = structuredClone(tri);
   skew.points[1].at = [0.5, 3];
   const v = makeFigureValidator(body);

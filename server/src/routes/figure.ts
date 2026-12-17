@@ -36,10 +36,25 @@ function waitForJob(job: Job): Promise<unknown> {
   });
 }
 
+/** 同题解析图只增补点和图元。底图坐标、视窗、已有图元始终由服务端保留。 */
+function extendFigure(base: FigureSpec, delta: unknown): unknown {
+  if (!delta || typeof delta !== 'object') return delta;
+  const { points = [], items } = delta as Record<string, unknown>;
+  if (!Array.isArray(points) || !Array.isArray(items) || !items.length) return null;
+  const ids = new Set(base.points.map(p => p.id));
+  const added = points.filter(p => !ids.has(p?.id));
+  return { ...base, points: [...base.points, ...added], items: [...base.items, ...items] };
+}
+
 export function makeFigureValidator(body?: FigureRequest) {
+  const base = body?.extendStem ? parseFigureSpec(body.previous).spec : undefined;
   return (out: FigureOutput, attempt: number): string[] => {
     if (out.cannotDraw) return out.reason.trim() ? [] : ['cannotDraw 为 true 时必须在 reason 中说明原因'];
     if (out.spec === undefined) return ['缺少 spec（或把 cannotDraw 设为 true 并说明原因）'];
+    if (base) {
+      out.spec = extendFigure(base, out.spec);
+      if (!out.spec) return ['请在 spec.items 中给出解析新增的辅助线或标注'];
+    }
     const a = analyzeFigure(out.spec, { target: body?.target ?? 'explanation', givenText: body?.question.stem });
     if (a.errors.length) return a.errors.map(e => 'spec.' + e);
     if (attempt === 0) return a.issues.filter(i => i.level === 'strict').map(i => '图与记号矛盾：' + i.message + '（请修正坐标或构造）');
@@ -128,6 +143,8 @@ export function registerFigure(app: FastifyInstance) {
     }
     if (body.referenceKind === 'parent' && !body.referenceImage && !body.parentSpec)
       throw new ApiError('BAD_REQUEST', '未收到父图，请重新选择。', 400);
+    if (body.extendStem && (body.target !== 'explanation' || !body.previous || body.referenceImage || body.parentSpec))
+      throw new ApiError('BAD_REQUEST', '只能在同题的规则题图上补充解析。', 400);
     return runFigure(req, reply, body, identity);
   });
 

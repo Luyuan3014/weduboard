@@ -208,6 +208,7 @@ export async function generateStream(input: GenerateInput, signal: AbortSignal, 
 }
 
 export interface FigureRequestInput {
+  extendStem?: boolean;
   parentSpec?: FigureSpec;
   referenceImage?: string;
   referenceKind?: 'parent';

@@ -18,7 +18,6 @@ import {
   buildFigureRequest,
   candidateFromResponse,
   checkInstruction,
-  EXPLANATION_FROM_STEM_HINT,
   FIGURE_INSTRUCTION_MAX,
   makeAiMeta,
   makeImageAiMeta,
@@ -82,7 +81,10 @@ export function AiFigurePanel({ card, parentFigures = [], target, aiReady, onAtt
   const parent = parentFigures.find(c => c.ref.assetId === parentId);
   const parentSpec = engine === 'spec' ? parent?.ref.ai?.spec : undefined;
   const [aspect, setAspect] = useState<ImageFigureAspect>('4:3');
-  const [instruction, setInstruction] = useState(target === 'explanation' && !current?.ai && stemAi?.spec ? EXPLANATION_FROM_STEM_HINT : '');
+  const [instruction, setInstruction] = useState('');
+  const [useStem, setUseStem] = useState(true);
+  const stemBase = engine === 'spec' && target === 'explanation' && !parentId && sketch === undefined
+    && stemAi?.spec && ['geometry', 'solid', 'coordinate', 'diagram'].includes(stemAi.spec.kind) ? stemAi.spec : undefined;
   const [busy, setBusy] = useState<null | 'gen' | 'save'>(null);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<Ok | null>(null);
@@ -152,8 +154,10 @@ export function AiFigurePanel({ card, parentFigures = [], target, aiReady, onAtt
         });
         setChecked(false);
       } else {
-        const input = buildFigureRequest(card, target, { requestId: uid('fg'), instruction, previous: mode === 'adjust' ? prevSpec : undefined });
-        const res = await generateFigure({ ...input, referenceImage, referenceKind, parentSpec }, ac.signal);
+        const extendStem = mode === 'fresh' && useStem && !!stemBase;
+        const previous = mode === 'adjust' ? prevSpec : extendStem ? stemBase : undefined;
+        const input = buildFigureRequest(card, target, { requestId: uid('fg'), instruction, previous });
+        const res = await generateFigure({ ...input, extendStem, referenceImage, referenceKind, parentSpec }, ac.signal);
         const c = candidateFromResponse(res, q, target);
         if (!c.ok) {
           setError(c.message);
@@ -320,6 +324,13 @@ export function AiFigurePanel({ card, parentFigures = [], target, aiReady, onAtt
         <FigureSketch engine={engine} disabled={!!busy || !!parentId} onChange={setSketch} />
       </div>
 
+      {stemBase && (
+        <label className="review-check">
+          <input type="checkbox" checked={useStem} disabled={!!busy} onChange={e => setUseStem(e.target.checked)} />
+          沿用题图坐标和图形，只补充解析所需的辅助线与标注
+        </label>
+      )}
+
       {busy === 'gen' ? (
         <FigureDrawingAnim engine={engine} onStop={() => abort.current?.abort()} />
       ) : result ? (
@@ -358,7 +369,7 @@ export function AiFigurePanel({ card, parentFigures = [], target, aiReady, onAtt
           )}
         </div>
       ) : engine === 'spec' && baseSpec ? (
-        <p className="muted small">将以{baseLabel}为起点：写一句调整要求后点「按要求调整」，或点「生成」从头画。</p>
+        <p className="muted small">写一句调整要求后点「按要求调整」，可修改{baseLabel}。</p>
       ) : null}
 
       <label className="field-label small">
@@ -399,6 +410,8 @@ export function AiFigurePanel({ card, parentFigures = [], target, aiReady, onAtt
             '参考父图生成'
           ) : sketch !== undefined ? (
             engine === 'image' ? '参考草图生成' : '识别并精修草图'
+          ) : stemBase && useStem ? (
+            '在题图上生成解析'
           ) : result ? (
             '重新生成'
           ) : engine === 'image' ? (

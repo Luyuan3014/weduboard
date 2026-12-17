@@ -347,6 +347,8 @@ export const selfCheckOutputSchema = z.object({
 export const FIGURE_INSTRUCTION_MAX = 200;
 
 export const figureRequestSchema = z.object({
+  /** 以同题的规则题图为底稿，模型只返回解析图新增的点和图元。 */
+  extendStem: z.boolean().optional(),
   parentSpec: z.unknown().optional(),
   referenceImage: dataUrl.optional(),
   referenceKind: z.literal('parent').optional(),

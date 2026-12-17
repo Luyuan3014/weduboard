@@ -10,8 +10,6 @@ export const FIGURE_INSTRUCTION_MAX = 200;
 
 export type FigureTarget = 'stem' | 'explanation';
 
-export const EXPLANATION_FROM_STEM_HINT = '在题图的基础上，补充解析中用到的辅助线（虚线）与关键结论；题图已有的点和坐标保持不变。';
-
 export interface InstructionCheck {
   errors: string[];
   notes: string[];

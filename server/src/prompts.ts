@@ -314,6 +314,9 @@ export function figureUserText(req: FigureRequest): string {
   const { target, subject, grade, figureConditions, previous } = req;
   const { type, stem, options, knowledgePoints } = req.question;
   const question = target === 'stem' ? { type, stem, options, knowledgePoints } : req.question;
+  const extension = req.extendStem
+    ? '系统会保留 previous_spec 的全部内容和坐标。spec 只返回新增的 points 和 items，可直接引用原有点名。不要重复定义原点或重画原图元。'
+    : '';
   const referenceHint = req.referenceKind === 'parent'
     ? PARENT_FIGURE_HINT
     : req.referenceImage
@@ -322,7 +325,7 @@ export function figureUserText(req: FigureRequest): string {
   return `请为下面这道题画${target === 'stem' ? '题图（target = "stem"，学生可见）' : '解析图（target = "explanation"，仅教师可见）'}。${referenceHint}
 <board_data>
 ${dataJson({ target, subject, grade, question, figure_conditions: figureConditions, ...(req.parentSpec ? { parent_figure: req.parentSpec } : {}), ...(previous !== undefined ? { previous_spec: previous } : {}) })}
-</board_data>${instructionBlock(req.instruction)}
+</board_data>${instructionBlock(req.instruction)}${extension}
 只输出 JSON。`;
 }
 
