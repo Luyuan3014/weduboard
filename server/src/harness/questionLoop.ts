@@ -1,4 +1,5 @@
 // 教研 Harness 核心命题闭环（Generator -> Verifier -> Self-Repair -> Auto-Figure）。
+import { localFigure } from '../figure/index.js';
 import type { LlmCtx } from '../llm.js';
 import { chatJson } from '../llm.js';
 import {
@@ -91,7 +92,7 @@ export async function synthesizeAutoFigureForQuestion(
   };
 
   try {
-    const result = await generateRuleFigure(llmCtx, figReq);
+    const result = localFigure(figReq) ?? await generateRuleFigure(llmCtx, figReq);
     if (result.cannotDraw || !result.spec || result.issues.length) return undefined;
     return result;
   } catch {

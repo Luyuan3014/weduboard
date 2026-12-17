@@ -22,7 +22,7 @@ import { prefs } from '../../ai/genSession';
 import { setCardQuestion } from '../../cards/cardOps';
 import { createFigureAsset, dataUrlToCanvas } from '../figureAssets';
 import { checkInstruction, FIGURE_INSTRUCTION_MAX, makeAiMeta, makeImageAiMeta } from './aiFigure';
-import { analyzeFigure, type FigureSpec } from './dsl';
+import { analyzeFigure, localFigure, type FigureSpec } from './dsl';
 import { FigureSketch } from './FigureSketch';
 import { FigureDrawingAnim } from './FigureDrawingAnim';
 import { boardFigureCandidate, buildSketchRequest, buildSourceFigureRequest, nearbyText, sourceFigureConditions, sourceStem, type BoardFigureCandidate, type BoardFigureMeta } from './boardFigure';
@@ -121,7 +121,9 @@ export function FigureStudio({
   const reference = req.mode === 'source' ? referenceImage : sketch?.url;
   const imageModelName = aiReady.imageModel ?? null;
   const canRunImage = (req.mode === 'source' || !!reference) && Boolean(imageModelName) && aiReady.kind !== 'net' && aiReady.kind !== 'auth';
-  const canRun = reference !== '' && (engine === 'image' ? canRunImage : aiReady.ok);
+  const local = engine === 'spec' && req.mode === 'source' && confirmed && reference === undefined && !instruction.trim()
+    ? localFigure(buildSourceFigureRequest({ requestId: '', confirmed, type: req.type, subject: req.subject ?? prefs.params().subject })) : undefined;
+  const canRun = reference !== '' && (engine === 'image' ? canRunImage : aiReady.ok || !!local);
 
   const run = async (mode: 'fresh' | 'adjust') => {
     if (!canRun || busy || chk.errors.length) return;
@@ -163,7 +165,7 @@ export function FigureStudio({
       if (req.mode === 'source') {
         if (!confirmed) throw new ApiFailure('NO_SOURCE', '这段原题还没有识别确认过的文字：先圈选它出题（或在识别核对时配图）。');
         const input = buildSourceFigureRequest({ requestId: uid('fg'), confirmed, type: req.type, subject: req.subject ?? p.subject, grade: req.grade ?? p.grade, instruction, previous: mode === 'adjust' ? basePrev : undefined });
-        const res = await generateFigure({ ...input, referenceImage }, ac.signal);
+        const res = mode === 'fresh' && local ? local : await generateFigure({ ...input, referenceImage }, ac.signal);
         c = boardFigureCandidate(res, 'source', [input.question.stem].join('\n'));
       } else {
         if (!sketch && !(mode === 'adjust' && basePrev)) throw new ApiFailure('NO_SKETCH', '草图快照还没准备好，请稍候。');
@@ -302,13 +304,13 @@ export function FigureStudio({
             <p className="muted small studio-send">
               {req.mode === 'sketch'
                 ? '发送：这张草图快照与图旁文字。请确认不含学生姓名等个人信息。'
-                : referenceImage
+                : local ? '本题可在本机直接构造，无需发送题目。' : referenceImage
                   ? '发送：原题文字、已确认的图形条件与上方草图。'
                   : '发送：原题文字与已确认的图形条件（不发送图片）。'}
             </p>
           </section>
           <section className="studio-col is-result">
-            <div className="studio-label">AI 结果</div>
+            <div className="studio-label">绘图结果</div>
             {busy === 'gen' ? (
               <FigureDrawingAnim engine={engine} onStop={() => abort.current?.abort()} />
             ) : result ? (
@@ -402,13 +404,13 @@ export function FigureStudio({
             </div>
           ))}
           {error && <div className="notice error small">{error}</div>}
-          {engine === 'spec' && !aiReady.ok && <div className="notice warn small">{aiReady.reason ?? 'AI 服务不可用'}</div>}
+          {engine === 'spec' && !aiReady.ok && !local && <div className="notice warn small">{aiReady.reason ?? 'AI 服务不可用'}</div>}
           <div className="studio-actions">
             <button className="btn-plain btn-sm" disabled={!canRun || !!busy || chk.errors.length > 0} onClick={() => void run('fresh')}>
               {busy === 'gen' ? <span className="spinner" /> : <Icon name="spark" size={14} />}
               {reference !== undefined
                 ? (engine === 'image' ? '参考草图生成' : '识别并精修草图')
-                : result || existing ? '重新生成' : engine === 'image' ? '用生图模型生成' : '生成'}
+                : local ? '本机绘制' : result || existing ? '重新生成' : engine === 'image' ? '用生图模型生成' : '生成'}
             </button>
             {engine === 'spec' && (result?.engine === 'spec' || basePrev) && (
               <button className="btn-ghost btn-sm" disabled={!canRun || !!busy || !instruction.trim()} onClick={() => void run('adjust')}>

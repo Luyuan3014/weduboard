@@ -5,7 +5,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { identify } from '../auth.js';
 import { aiRouteTimeoutMs } from '../config.js';
 import { ApiError } from '../errors.js';
-import { analyzeFigure, parseFigureSpec, type FigureSpec } from '../figure/index.js';
+import { analyzeFigure, localFigure, parseFigureSpec, type FigureSpec } from '../figure/index.js';
 import { cancelJob, createJob, findByKey, finish, type Job } from '../jobs.js';
 import { generateFigureWithImageModel } from '../imageGen.js';
 import { describeVisionCapability } from '../harness/modelRouter.js';
@@ -97,7 +97,8 @@ async function runFigure(req: FastifyRequest, reply: FastifyReply, body: FigureR
   }
   const reference = sketch ? body.image : body.referenceImage;
   checkImageSize(reference);
-  ensureModelConfigured(reference ? 'vision' : 'reasoning');
+  const local = !sketch && localFigure(body);
+  if (!local) ensureModelConfigured(reference ? 'vision' : 'reasoning');
   if (reference && !describeVisionCapability().supportsVision)
     throw new ApiError('BAD_REQUEST', '当前识图模型无法读取参考图。请改用支持识图的模型，或取消使用参考图。', 400);
   hitRate(identity);
@@ -112,7 +113,7 @@ async function runFigure(req: FastifyRequest, reply: FastifyReply, body: FigureR
     if (!res.writableFinished) cancelJob(job);
   });
   try {
-    const result: FigureResult = await generateRuleFigure({ identity, signal: job.controller.signal }, body);
+    const result: FigureResult = local || await generateRuleFigure({ identity, signal: job.controller.signal }, body);
     if (job.controller.signal.aborted) throw new ApiError('JOB_CANCELLED', '已停止绘图。', 499);
     job.result = result;
     finish(job, 'done');

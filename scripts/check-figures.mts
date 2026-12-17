@@ -137,6 +137,25 @@ const tri = {
 {
   const stem = '如图，在 Rt△ABC 中，∠C=90°，AC=3，BC=4，求 AB 的长。';
   const req = { target: 'stem' as const, subject: '数学', question: { stem }, instruction: '', figureConditions: '' };
+  const draw = (s: string) => dsl.localFigure({ ...req, question: { stem: s } });
+  assert.ok(draw(stem)?.spec);
+  const base = draw(stem).spec;
+  base.points[1].pos = 'NE';
+  const explain = { ...req, target: 'explanation' as const, extendStem: true, previous: base, question: { stem, answer: '5', explanation: '由勾股定理得 AB=5。' } };
+  const solution = dsl.localFigure(explain);
+  assert.equal(solution.spec.items.at(-1).label, '5');
+  assert.equal(solution.spec.points[1].pos, 'NE');
+  assert.equal(base.items.at(-1).label, undefined);
+  assert.equal(dsl.localFigure({ ...explain, question: { stem, answer: '6' } }), undefined);
+  assert.equal(dsl.localFigure({ ...explain, question: { ...explain.question, explanation: '作辅助线再用勾股定理' } }), undefined);
+  const mid = draw('在直角三角形 ABC 中，∠C=90°，AC=3，BC=4，D 为 AB 中点，连接 CD，求 CD。');
+  assert.deepEqual(resolveFigure(mid.spec).pts.get('D'), { x: 2, y: 1.5 });
+  assert.ok(draw('在△ABC中，AB=5，BC=4，AC=3，求面积。'));
+  assert.ok(draw('在三角形ABC中，AC=2，BC=3，∠ACB=60°，求AB。'));
+  assert.equal(draw(stem + '另作内切圆。'), undefined);
+  assert.equal(draw('△ABC中，AB=7，BC=4，AC=3，求面积。'), undefined);
+  for (const extras of [{ target: 'explanation' }, { subject: '化学' }, { referenceImage: 'image' }, { previous: tri }, { parentSpec: tri }, { instruction: '加粗' }, { figureConditions: '另一个条件' }])
+    assert.equal(dsl.localFigure({ ...req, ...extras }), undefined);
   const wrong = { ...tri, points: [{id:'A',at:[1,4]}, {id:'B',at:[0,0]}, {id:'C',at:[6,0]}, {id:'D',at:[2,0]}], items: [{type:'polygon', points:['A','B','C']}] };
   for (const givenText of ['D 是 BC 的中点', '点 $D$ 为线段 $BC$ 的中点。', '取CB中点D，连接AD']) {
     assert.match(analyzeFigure(wrong, { target: 'explanation', givenText }).errors.join(), /中点/);
@@ -152,7 +171,7 @@ const tri = {
   assert.match(analyzeFigure(arc, req).errors.join(), /圆弧/);
   arc.points[2].at = [0,2];
   assert.deepEqual(analyzeFigure(arc, req).errors, []);
-  ok('拦截错误中点和不共圆的弧端点');
+  ok('本地构造三边、两边夹角、中点与连线，额外条件回退模型，拦截错误中点和不共圆的弧端点');
 }
 
 // ====================== 后端：校验器、Schema、提示词隔离 ======================

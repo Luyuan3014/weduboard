@@ -67,11 +67,18 @@ if (!configured) {
     if (r.status !== 503 || r.body?.error?.code !== 'MODEL_NOT_CONFIGURED') throw new Error(`${r.status} ${JSON.stringify(r.body)}`);
     return r.body.error.code;
   });
-  await check('POST /api/figure AI 生图（未配置模型 → 503，不伪造图）', async () => {
+  await check('POST /api/figure 本机绘制（未配置模型也可构造直角三角形）', async () => {
+    const r = await post('/api/figure', {
+      requestId: 'smoke_local_01', target: 'stem', subject: '数学',
+      question: { type: '解答', stem: '如图，在 Rt△ABC 中，∠C=90°，AC=3，BC=4，求 AB。', options: [], answer: '5', explanation: '勾股定理', knowledgePoints: [] },
+    });
+    if (r.status !== 200 || r.body.spec?.kind !== 'geometry') throw new Error(`${r.status} ${JSON.stringify(r.body)}`);
+  });
+  await check('POST /api/figure 复杂题（未配置模型 → 503）', async () => {
     const r = await post('/api/figure', {
       requestId: 'smoke_fig_01',
       target: 'stem',
-      question: { type: '解答', stem: '如图，在 Rt△ABC 中，∠C=90°，AC=3，BC=4，求 AB。', options: [], answer: '5', explanation: '勾股定理', knowledgePoints: ['勾股定理'] },
+      question: { type: '解答', stem: '如图，在 Rt△ABC 中，∠C=90°，AC=3，BC=4，作内切圆，求半径。', options: [], answer: '1', explanation: '', knowledgePoints: [] },
       subject: '数学',
       grade: '八年级',
       instruction: '',
@@ -104,4 +111,4 @@ await check('未知接口 → 404 JSON', async () => {
 });
 
 console.log(failed ? `\n${failed} 项失败` : '\n全部通过');
-process.exit(failed ? 1 : 0);
+process.exitCode = failed ? 1 : 0;

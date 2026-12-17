@@ -3,7 +3,7 @@
 // 2. 生图模型：调用已配置的专用图像生成模型直出高清插画（适合实验装置、实物情境、立体场景与多学科配图）。
 // 两种方式都经老师预览、调尺寸、勾选核对后，统一存为本机 PNG 资源挂到题卡上。
 import { useEffect, useRef, useState } from 'react';
-import { ApiFailure, friendlyHint, generateFigure, generateImageFigure, type ImageFigureAspect } from '../../ai/api';
+import { ApiFailure, friendlyHint, generateFigure, generateImageFigure, type FigureResponse, type ImageFigureAspect } from '../../ai/api';
 import { showModelError } from '../../ui/ModelErrorDialog';
 import type { FigureRef } from '../../ai/types';
 import type { QuestionCard } from '../../cards/types';
@@ -24,7 +24,7 @@ import {
   type FigureCandidate,
   type FigureTarget,
 } from './aiFigure';
-import { analyzeFigure, type FigureSpec } from './dsl';
+import { analyzeFigure, localFigure, type FigureSpec } from './dsl';
 import { FigureSketch } from './FigureSketch';
 import { FigureDrawingAnim } from './FigureDrawingAnim';
 import { renderFigureCanvas } from './render';
@@ -96,7 +96,10 @@ export function AiFigurePanel({ card, parentFigures = [], target, aiReady, onAtt
   const chk = checkInstruction(instruction, target);
   const prevSpec = result?.engine === 'spec' ? result.spec : baseSpec;
   const imageModelName = aiReady.imageModel ?? null;
-  const canRunSpec = aiReady.ok;
+  const local = engine === 'spec' && !parentId && sketch === undefined && !instruction.trim()
+    ? localFigure({ ...buildFigureRequest(card, target, { requestId: '', instruction, previous: useStem ? stemBase : undefined }), extendStem: useStem && !!stemBase })
+    : undefined;
+  const canRunSpec = aiReady.ok || !!local;
   const canRunImage = Boolean(imageModelName) && aiReady.kind !== 'net' && aiReady.kind !== 'auth';
   const canRun = (parentId ? !!parent : sketch !== '') && (engine === 'image' ? canRunImage : canRunSpec);
 
@@ -157,7 +160,8 @@ export function AiFigurePanel({ card, parentFigures = [], target, aiReady, onAtt
         const extendStem = mode === 'fresh' && useStem && !!stemBase;
         const previous = mode === 'adjust' ? prevSpec : extendStem ? stemBase : undefined;
         const input = buildFigureRequest(card, target, { requestId: uid('fg'), instruction, previous });
-        const res = await generateFigure({ ...input, extendStem, referenceImage, referenceKind, parentSpec }, ac.signal);
+        const res: FigureResponse = mode === 'fresh' && local ? local
+          : await generateFigure({ ...input, extendStem, referenceImage, referenceKind, parentSpec }, ac.signal);
         const c = candidateFromResponse(res, q, target);
         if (!c.ok) {
           setError(c.message);
@@ -249,7 +253,7 @@ export function AiFigurePanel({ card, parentFigures = [], target, aiReady, onAtt
       <p className="muted small">
         {engine === 'spec' ? (
           <>
-            AI 读题后写出一份「绘图描述」（点、线、坐标轴、函数、统计图、电路元件等），由本机按规则精确绘制。
+            {local ? '本题可在本机直接构造，无需发送题目。' : '由对话模型生成绘图描述，本机按规则绘制，无需配置生图模型。'}
             {target === 'stem' ? '题图只画题干条件，不画答案和辅助线。' : '解析图只进教师版和答案区，可画辅助线。'}
           </>
         ) : (
@@ -260,7 +264,7 @@ export function AiFigurePanel({ card, parentFigures = [], target, aiReady, onAtt
         )}
       </p>
 
-      {engine === 'spec' && !aiReady.ok && (
+      {engine === 'spec' && !canRunSpec && (
         <div className="notice warn small">
           <b>{aiReady.reason ?? 'AI 服务不可用'}</b>
           {aiReady.detail && <p>{aiReady.detail}</p>}
@@ -410,6 +414,8 @@ export function AiFigurePanel({ card, parentFigures = [], target, aiReady, onAtt
             '参考父图生成'
           ) : sketch !== undefined ? (
             engine === 'image' ? '参考草图生成' : '识别并精修草图'
+          ) : local ? (
+            '本机绘制'
           ) : stemBase && useStem ? (
             '在题图上生成解析'
           ) : result ? (
