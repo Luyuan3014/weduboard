@@ -39,6 +39,7 @@ export interface InteractionCallbacks {
   requestRender: () => void;
   onPenDetected: () => void;
   onTextRequest: (world: Vec, existing?: TextEl) => void;
+  onImageOpen?: (el: ImageEl) => void;
   onCursor: (cursor: string) => void;
 }
 
@@ -430,6 +431,11 @@ export class Interaction {
         if (dbl && hit?.kind === 'text') {
           this.drawPointerId = null;
           this.cb.onTextRequest({ x: hit.x, y: hit.y }, hit);
+          return;
+        }
+        if (dbl && hit?.kind === 'image') {
+          this.drawPointerId = null;
+          this.cb.onImageOpen?.(hit);
           return;
         }
         const sel = this.store.selection;

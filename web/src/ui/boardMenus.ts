@@ -15,6 +15,8 @@ import { saveCardsToBank, saveCardToBank } from '../bank/bankOps';
 import { paperStore } from '../exam/paperStore';
 import { paperNumbers } from '../exam/basket';
 import { discardOne, genSession, keepDrafts, regenerateDraft, setDraftReviewed } from '../ai/genSession';
+import { openBoardImageViewer } from '../figures/FigureViewer';
+import type { ImageEl } from '../board/types';
 import { ui } from './uiStore';
 import { canvasMenu, cardMenu, draftMenu, kpChipMenu, multiCardMenu, selectionMenu } from './menuItems';
 import { fillKnowledge, missingKnowledgeCount } from '../ai/knowledgeOps';
@@ -50,6 +52,14 @@ function singleFigureId(): string | null {
   const [id] = store.selection;
   const el = store.getElement(id) as { kind: string; figure?: unknown } | undefined;
   return el?.kind === 'image' && el.figure ? id : null;
+}
+
+/** 选区恰好是一张图片（任意来源）时返回它的 id。 */
+function singleImageId(): string | null {
+  if (store.selection.size !== 1) return null;
+  const [id] = store.selection;
+  const el = store.getElement(id);
+  return el?.kind === 'image' ? id : null;
 }
 
 export function openCardMenu(cardId: string, x: number, y: number, local: { answerShown: boolean; toggleAnswer: () => void }, keyboard = false) {
@@ -234,9 +244,15 @@ export function openCanvasMenu(x: number, y: number, hitId: string | null, canva
       y,
       keyboard,
       label: '选区操作',
-      entries: selectionMenu({ figureId: singleFigureId(), env: d.env, count: sel.size, aiAvailable: d.aiReady.ok, canPaste: hasClip(), readOnly: d.readOnly }),
+      entries: selectionMenu({ figureId: singleFigureId(), imageId: singleImageId(), env: d.env, count: sel.size, aiAvailable: d.aiReady.ok, canPaste: hasClip(), readOnly: d.readOnly }),
       onSelect: (id) => {
         switch (id) {
+          case 'view-image': {
+            const iid = singleImageId();
+            const el = iid ? (store.getElement(iid) as ImageEl | undefined) : undefined;
+            if (el?.kind === 'image') openBoardImageViewer(el);
+            return;
+          }
           case 'generate':
             return d.onGenerateFromSelection();
           case 'copy':

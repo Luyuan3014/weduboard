@@ -138,12 +138,15 @@ export interface SelectionCtx {
   aiAvailable: boolean;
   canPaste: boolean;
   readOnly: boolean;
+  /** 选区恰好是一张图片（任意来源）时：可单独放大查看 */
+  imageId?: string | null;
 }
 
 export function selectionMenu(s: SelectionCtx & { figureId?: string | null }): MenuEntry[] {
   const desk = s.env === 'desk';
   return tidy([
     { kind: 'label', text: `已选 ${s.count} 项` },
+    s.imageId ? item('view-image', '放大查看细节…', { icon: 'zoom' }) : sep,
     item('generate', '用选区出题', { icon: 'spark', disabled: s.readOnly }),
     s.figureId ? item('edit-figure', '调整这张 AI 图…', { icon: 'image', disabled: s.readOnly }) : item('sketch', '手绘转图…', { icon: 'image', disabled: s.readOnly, hint: '把手绘草图整理成规范的图（保留标注与比例）' }),
     sep,

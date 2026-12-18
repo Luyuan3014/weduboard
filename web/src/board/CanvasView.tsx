@@ -7,7 +7,7 @@ import { CORNERS, cornerPoint, elementsBBox, isEmptyBBox } from './geometry';
 import { assetsVersion, pruneAssets, subscribeAssets } from '../images/assets';
 import { assetIdsOf } from '../images/imageFormat';
 import { live } from './live';
-import type { TextEl, Vec } from './types';
+import type { ImageEl, TextEl, Vec } from './types';
 
 /** 后备缓冲像素上限（约 4096×4096），防止 4K 一体机上画布过大导致卡顿。 */
 const MAX_BACKING_PIXELS = 16_777_216;
@@ -18,15 +18,17 @@ interface Props {
   onPenDetected: () => void;
   /** 右键 / 触屏长按：屏幕坐标、命中的元素 id、画布矩形 */
   onCanvasMenu?: (x: number, y: number, hitId: string | null, rect: DOMRect) => void;
+  /** 双击图片：单独放大查看 */
+  onImageOpen?: (el: ImageEl) => void;
   onTextRequest: (world: Vec, existing?: TextEl) => void;
   interactionRef: React.MutableRefObject<Interaction | null>;
 }
 
-export function CanvasView({ options, onPenDetected, onTextRequest, interactionRef, onCanvasMenu }: Props) {
+export function CanvasView({ options, onPenDetected, onTextRequest, interactionRef, onCanvasMenu, onImageOpen }: Props) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const cbRef = useRef({ onPenDetected, onTextRequest, onCanvasMenu });
-  cbRef.current = { onPenDetected, onTextRequest, onCanvasMenu };
+  const cbRef = useRef({ onPenDetected, onTextRequest, onCanvasMenu, onImageOpen });
+  cbRef.current = { onPenDetected, onTextRequest, onCanvasMenu, onImageOpen };
   const optsRef = useRef(options);
   optsRef.current = options;
 
@@ -50,6 +52,7 @@ export function CanvasView({ options, onPenDetected, onTextRequest, interactionR
       requestRender,
       onPenDetected: () => cbRef.current.onPenDetected(),
       onTextRequest: (w, ex) => cbRef.current.onTextRequest(w, ex),
+      onImageOpen: (el) => cbRef.current.onImageOpen?.(el),
       onCursor: (c) => {
         canvas.style.cursor = c;
       },

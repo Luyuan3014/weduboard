@@ -40,7 +40,7 @@ import { bankImportProgressPct, bankImportStore, useBankImport } from './bank/im
 import { KnowledgeDrawer } from './knowledge/KnowledgeDrawer';
 import { KnowledgeGraphModal } from './knowledge/KnowledgeGraphModal';
 import { FigureStudio } from './figures/ai/FigureStudio';
-import { FigureViewerHost } from './figures/FigureViewer';
+import { FigureViewerHost, openBoardImageViewer } from './figures/FigureViewer';
 import { ComposeDialog } from './ai/ComposeDialog';
 import { MultiSelBar } from './cards/MultiSelBar';
 import { RevealOverlay } from './fx/RevealOverlay';
@@ -789,7 +789,7 @@ export function App() {
 
   return (
     <div className={`app ${present ? 'is-present' : ''} ${tourActive ? 'is-touring' : ''} env-${env}`}>
-      <CanvasView options={options} onPenDetected={onPenDetected} onTextRequest={onTextRequest} interactionRef={interactionRef} onCanvasMenu={(x, y, hit, rect) => openCanvasMenu(x, y, hit, rect)} />
+      <CanvasView options={options} onPenDetected={onPenDetected} onTextRequest={onTextRequest} interactionRef={interactionRef} onCanvasMenu={(x, y, hit, rect) => openCanvasMenu(x, y, hit, rect)} onImageOpen={openBoardImageViewer} />
 
       <CardLayer env={env} showLinks={showLinks} aiReady={onTutorialBoard ? { ok: true } : aiReady} interactionRef={interactionRef} onEdit={openEdit} onTree={openTree} />
 
