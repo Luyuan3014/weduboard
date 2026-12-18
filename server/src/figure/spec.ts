@@ -251,6 +251,13 @@ export function parseFigureSpec(raw: unknown): ParseResult {
     if (a && b && a === b) return void err(path, '两个点不能相同');
     return a && b ? [a, b] : undefined;
   };
+  /** at 可写点名或 [x, y]；兼容模型把点名包成单元素数组（如 ["D"]）。 */
+  const atRef = (path: string, v: unknown): string | [Num, Num] | undefined => {
+    if (typeof v === 'string') return ref(path, v);
+    if (Array.isArray(v) && v.length === 1 && typeof v[0] === 'string') return ref(path, v[0]);
+    if (!Array.isArray(v) || v.length !== 2) return void err(path, '应为点名（如 "D"）或 [x,y] 坐标');
+    return tuple(path, v, 2) as [Num, Num] | undefined;
+  };
 
   const points: PointSpec[] = [];
   const rawPoints = raw.points === undefined ? [] : raw.points;
@@ -442,7 +449,7 @@ export function parseFigureSpec(raw: unknown): ParseResult {
           break;
         }
         case 'text': {
-          const at = typeof ri.at === 'string' ? ref(`${path}.at`, ri.at) : tuple(`${path}.at`, ri.at, 2);
+          const at = atRef(`${path}.at`, ri.at);
           const text = str(`${path}.text`, ri.text, LIMITS.text, true);
           it = { type: 'text', at: at as string | [Num, Num], text: text! };
           it = opt(it, 'size', en(`${path}.size`, ri.size, ['small', 'normal', 'large'] as const));
@@ -451,7 +458,7 @@ export function parseFigureSpec(raw: unknown): ParseResult {
           break;
         }
         case 'rect': {
-          const at = typeof ri.at === 'string' ? ref(`${path}.at`, ri.at) : tuple(`${path}.at`, ri.at, 2);
+          const at = atRef(`${path}.at`, ri.at);
           it = { type: 'rect', at: at as [Num, Num] | string, w: num(`${path}.w`, ri.w)!, h: num(`${path}.h`, ri.h)!, ...stroke(path, ri) };
           if (ri.angle !== undefined) it = opt(it, 'angle', num(`${path}.angle`, ri.angle));
           it = opt(it, 'label', label());
@@ -506,7 +513,7 @@ export function parseFigureSpec(raw: unknown): ParseResult {
         case 'apparatus': {
           const k = en(`${path}.kind`, ri.kind, APPARATUS);
           if (!k) err(`${path}.kind`, `必填，取 ${APPARATUS.join(' | ')}`);
-          const at = typeof ri.at === 'string' ? ref(`${path}.at`, ri.at) : tuple(`${path}.at`, ri.at, 2);
+          const at = atRef(`${path}.at`, ri.at);
           it = { type: 'apparatus', kind: k!, at: at as string | [Num, Num] };
           if (ri.size !== undefined) {
             const z = num(`${path}.size`, ri.size);
@@ -521,7 +528,7 @@ export function parseFigureSpec(raw: unknown): ParseResult {
           break;
         }
         case 'molecule': {
-          const at = typeof ri.at === 'string' ? ref(`${path}.at`, ri.at) : tuple(`${path}.at`, ri.at, 2);
+          const at = atRef(`${path}.at`, ri.at);
           const atoms: Extract<ItemSpec, { type: 'molecule' }>['atoms'] = [];
           const ids = new Set<string>();
           if (!Array.isArray(ri.atoms) || ri.atoms.length < 1 || ri.atoms.length > LIMITS.atoms) err(`${path}.atoms`, `应为 1–${LIMITS.atoms} 个原子`);

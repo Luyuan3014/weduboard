@@ -59,6 +59,13 @@ const tri = {
   const t = dirty.spec.items.at(-1);
   assert.equal(t.onclick, undefined);
   assert.ok(!/[<>]/.test(t.text));
+  // 模型偶发把点名包成单元素数组（["A"]）：规范化为点名字符串；未知点或其它错误数组仍报错
+  const wrapped = parseFigureSpec({ ...tri, items: [{ type: 'text', at: ['A'], text: '北' }, { type: 'rect', at: ['A'], w: 1, h: 1 }] });
+  assert.deepEqual(wrapped.errors, []);
+  assert.equal(wrapped.spec.items[0].at, 'A');
+  assert.equal(wrapped.spec.items[1].at, 'A');
+  assert.ok(parseFigureSpec({ ...tri, items: [{ type: 'text', at: ['Z'], text: '北' }] }).errors.some((e: string) => e.includes('未定义')));
+  assert.ok(parseFigureSpec({ ...tri, items: [{ type: 'text', at: ['A', 'B'], text: '北' }] }).errors.length);
   // 前向引用、未知类型、非法点名、数量上限、坐标图必须给 view
   assert.ok(parseFigureSpec({ version: 1, kind: 'geometry', points: [{ id: 'M', midpoint: ['A', 'B'] }, { id: 'A', at: [0, 0] }, { id: 'B', at: [1, 0] }], items: [{ type: 'segment', from: 'A', to: 'B' }] }).errors.some((e: string) => e.includes('未定义')));
   assert.ok(parseFigureSpec({ ...tri, items: [{ type: 'script', code: 'x' }] }).errors.some((e: string) => e.includes('未知图元')));
