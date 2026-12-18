@@ -21,6 +21,7 @@ import { buildSnapshot, canvasToDataUrl, composeSnapshot, hashString } from '../
 import { prefs } from '../../ai/genSession';
 import { setCardQuestion } from '../../cards/cardOps';
 import { createFigureAsset, dataUrlToCanvas } from '../figureAssets';
+import { openFigureViewer } from '../FigureViewer';
 import { checkInstruction, figureTimings, FIGURE_INSTRUCTION_MAX, makeAiMeta, makeImageAiMeta } from './aiFigure';
 import { analyzeFigure, localFigure, type FigureSpec } from './dsl';
 import { FigureSketch } from './FigureSketch';
@@ -34,19 +35,35 @@ type SpecOk = Extract<BoardFigureCandidate, { ok: true }> & { engine: 'spec'; ti
 type ImageOk = { engine: 'image'; canvas: HTMLCanvasElement; prompt: string; model: string; summary: string; instruction: string; at: number };
 type Ok = SpecOk | ImageOk;
 
-function CanvasView({ canvas, label }: { canvas: HTMLCanvasElement; label: string }) {
+function CanvasView({ canvas, label, spec, engine }: { canvas: HTMLCanvasElement; label: string; spec?: FigureSpec; engine: 'spec' | 'image' }) {
+  const open = () => openFigureViewer({ title: label, spec, canvas, engine, width: canvas.width, height: canvas.height });
   return (
-    <canvas
-      className="studio-canvas"
-      role="img"
-      aria-label={label}
-      ref={(c) => {
-        if (!c) return;
-        c.width = canvas.width;
-        c.height = canvas.height;
-        c.getContext('2d')?.drawImage(canvas, 0, 0);
-      }}
-    />
+    <div className="studio-canvas-wrap">
+      <canvas
+        className="studio-canvas"
+        role="img"
+        aria-label={`${label}（点击放大查看细节）`}
+        title="点击放大查看细节"
+        onClick={open}
+        ref={(c) => {
+          if (!c) return;
+          c.width = canvas.width;
+          c.height = canvas.height;
+          c.getContext('2d')?.drawImage(canvas, 0, 0);
+        }}
+      />
+      <button
+        type="button"
+        className="fig-zoom-btn"
+        title="放大查看细节"
+        aria-label="放大查看细节"
+        onPointerDown={(e) => e.stopPropagation()}
+        onClick={(e) => { e.stopPropagation(); open(); }}
+      >
+        <Icon name="zoom" size={13} />
+        <span>放大查看</span>
+      </button>
+    </div>
   );
 }
 
@@ -80,7 +97,7 @@ export function FigureStudio({
   useEffect(() => () => abort.current?.abort(), []);
   useEffect(() => {
     const k = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' || document.querySelector('.ui-menu, .ctx-menu')) return;
+      if (e.key !== 'Escape' || document.querySelector('.ui-menu, .ctx-menu, .fig-viewer-backdrop')) return;
       e.stopImmediatePropagation();
       close();
     };
@@ -327,7 +344,7 @@ export function FigureStudio({
               <FigureDrawingAnim message={progress} engine={engine} onStop={() => abort.current?.abort()} />
             ) : result ? (
               <>
-                <CanvasView canvas={result.canvas} label="AI 图预览" />
+                <CanvasView canvas={result.canvas} label="绘图结果预览" spec={result.engine === 'spec' ? result.spec : undefined} engine={result.engine} />
                 {result.summary && <p className="small">{result.summary}</p>}
                 {result.engine === 'spec' && <small className="muted">{result.timings}</small>}
                 {result.engine === 'image' ? (

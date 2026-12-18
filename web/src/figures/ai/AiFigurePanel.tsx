@@ -9,9 +9,11 @@ import type { FigureRef } from '../../ai/types';
 import type { QuestionCard } from '../../cards/types';
 import { assetsVersion, getImageSource, subscribeAssets } from '../../images/assets';
 import { uid } from '../../lib/id';
+import { Icon } from '../../ui/icons';
 import { SegGroup } from '../../ui/Segmented';
 import { ui } from '../../ui/uiStore';
 import { FigureImage } from '../FigureImage';
+import { openFigureViewer } from '../FigureViewer';
 import { assetDataUrl, createFigureAsset, dataUrlToCanvas } from '../figureAssets';
 import { FigureSizeControl } from '../FigureSizeControl';
 import { normalizeFigureScale } from '../model';
@@ -337,7 +339,7 @@ export function AiFigurePanel({ card, parentFigures = [], target, aiReady, onAtt
             锁定本题题图，只添加解析标注
           </label>
           {stemBase ? <>
-            <FigureImage assetId={stem.assetId} width={stem.width} height={stem.height} maxH={150} label="本题题图" />
+            <FigureImage assetId={stem.assetId} width={stem.width} height={stem.height} maxH={150} label="本题题图" ai={stem.ai} clickToZoom />
             {canExtendStem(stemBase) ? (
               <p className="muted small">保留原图的相对位置、比例和标注，只在副本上添加解析。{stemBase.kind === 'diagram' && '新增点超出画幅时自动补白。'}请核对新增标注。</p>
             ) : (
@@ -363,7 +365,7 @@ export function AiFigurePanel({ card, parentFigures = [], target, aiReady, onAtt
                 {parentFigures.map(c => <option key={c.ref.assetId} value={c.ref.assetId}>{c.label}</option>)}
               </select>
             )}
-            <FigureImage assetId={parentId} width={parent.ref.width} height={parent.ref.height} maxH={150} label={parent.label} />
+            <FigureImage assetId={parentId} width={parent.ref.width} height={parent.ref.height} maxH={150} label={parent.label} ai={parent.ref.ai} clickToZoom />
             <p className="muted small">生成时将发送本题和{parentSpec ? '父图的绘图描述' : '所选父图'}，不发送手绘草图。请核对新图的数值和标注。</p>
           </> : <p className="notice warn small">父图已变更，请取消勾选后重新选择。</p>)}
         </div>
@@ -376,7 +378,15 @@ export function AiFigurePanel({ card, parentFigures = [], target, aiReady, onAtt
         <FigureDrawingAnim message={progress} engine={engine} onStop={() => abort.current?.abort()} />
       ) : result ? (
         <div className="fig-ai-preview">
-          <PreviewCanvas canvas={result.canvas} scale={scale} />
+          <PreviewCanvas
+            canvas={result.canvas}
+            scale={scale}
+            spec={result.engine === 'spec' ? result.spec : undefined}
+            stemSpec={result.engine === 'spec' ? stemBase : undefined}
+            engine={result.engine}
+            title={`${what} · 生成预览`}
+            note={result.summary}
+          />
           <FigureSizeControl value={scale} onChange={setScale} disabled={!!busy} label={`${what}尺寸`} />
           {result.summary && <p className="small">{result.summary}</p>}
           {result.engine === 'spec' && <small className="muted">{result.timings}</small>}
@@ -502,23 +512,55 @@ export function AiFigurePanel({ card, parentFigures = [], target, aiReady, onAtt
   );
 }
 
-function PreviewCanvas({ canvas, scale = 1 }: { canvas: HTMLCanvasElement; scale?: number }) {
+function PreviewCanvas({
+  canvas,
+  scale = 1,
+  spec,
+  stemSpec,
+  engine,
+  title,
+  note,
+}: {
+  canvas: HTMLCanvasElement;
+  scale?: number;
+  spec?: FigureSpec;
+  stemSpec?: FigureSpec;
+  engine: 'spec' | 'image';
+  title: string;
+  note?: string;
+}) {
   const s = normalizeFigureScale(scale);
   const maxH = Math.round(240 * s);
   const ratio = canvas.width > 0 && canvas.height > 0 ? canvas.width / canvas.height : 4 / 3;
   const maxWidth = s < 1 ? `min(${Math.round(maxH * ratio)}px, ${Math.round(s * 100)}%)` : `${Math.round(maxH * ratio)}px`;
+  const open = () => openFigureViewer({ title, spec, stemSpec, canvas, engine, width: canvas.width, height: canvas.height, note });
   return (
-    <canvas
-      className="fig-ai-canvas"
-      style={{ maxWidth, maxHeight: maxH }}
-      role="img"
-      aria-label="AI 生图预览"
-      ref={(c) => {
-        if (!c) return;
-        c.width = canvas.width;
-        c.height = canvas.height;
-        c.getContext('2d')?.drawImage(canvas, 0, 0);
-      }}
-    />
+    <div className="fig-preview-wrap" style={{ width: maxWidth, maxWidth: '100%' }}>
+      <canvas
+        className="fig-ai-canvas"
+        style={{ maxWidth: '100%', maxHeight: maxH }}
+        role="img"
+        aria-label={`${title}（点击放大查看细节）`}
+        title="点击放大查看细节"
+        onClick={open}
+        ref={(c) => {
+          if (!c) return;
+          c.width = canvas.width;
+          c.height = canvas.height;
+          c.getContext('2d')?.drawImage(canvas, 0, 0);
+        }}
+      />
+      <button
+        type="button"
+        className="fig-zoom-btn"
+        title="放大查看细节"
+        aria-label="放大查看细节"
+        onPointerDown={(e) => e.stopPropagation()}
+        onClick={(e) => { e.stopPropagation(); open(); }}
+      >
+        <Icon name="zoom" size={13} />
+        {maxH >= 120 && <span>放大查看</span>}
+      </button>
+    </div>
   );
 }
