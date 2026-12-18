@@ -301,7 +301,7 @@ ${FIGURE_DSL}
 若题目无法用以上图元表达（实物照片、复杂曲面、地图、显微图像等），输出 {"cannotDraw":true,"reason":"…"}。
 若锁定题图，previous_spec 是只读底图，teacher_instruction 只能调整新增标注。其他情况下给了 previous_spec 时，保留没有要求改动的部分，只按 teacher_instruction 修改。
 
-输出简洁 JSON，成功时只需 spec、summary（一句话）和有取舍时的 assumptions[]（≤8 条）。省略默认字段，避免重复图元。`;
+输出 JSON：成功时必须包含 spec（不能省略）和 summary（一句话），有取舍时附 assumptions[]（≤8 条）；省略默认字段，避免重复图元。`;
 
 /** 老师的调整要求单独放在 <teacher_instruction> 中，并转义尖括号，避免伪造标签。 */
 export function instructionBlock(text: string | undefined): string {
@@ -317,7 +317,7 @@ export function figureUserText(req: FigureRequest): string {
   const { type, stem, options, knowledgePoints } = req.question;
   const question = target === 'stem' ? { type, stem, options, knowledgePoints } : req.question;
   const extension = req.extendStem
-    ? `\n本题题图 previous_spec 已锁定，系统保留原图所有点位、图元、标注和比例。直接引用原有点名。diagram 可在原图外新增点，系统会扩展画布，必要时用 segment 延长地面。位置关系优先，禁止为适应画幅改变物理条件。
+    ? `\n本题题图 previous_spec 已锁定，系统保留原图所有点位、图元、标注和比例。直接引用原有点名；引用已有点时必须使用 previous_spec 里的 id（如 A1、B1），不要使用显示标签（如 A_1）。diagram 可在原图外新增点，系统会扩展画布，必要时用 segment 延长地面。位置关系优先，禁止为适应画幅改变物理条件。
 spec 只返回新增的 points 和 items（${ANNOTATION_ITEMS.join('、')}），不要填充、重复原图元或重新定义已有点。若有 previous_annotations，按要求调整它，返回调整后要保留的全部解析标注。无法在原图上标注时返回 cannotDraw 和原因。`
     : '';
   const referenceHint = req.referenceKind === 'parent'
@@ -329,7 +329,7 @@ spec 只返回新增的 points 和 items（${ANNOTATION_ITEMS.join('、')}），
 <board_data>
 ${dataJson({ target, subject, grade, question, figure_conditions: figureConditions, ...(req.parentSpec ? { parent_figure: req.parentSpec } : {}), ...(previous !== undefined ? { previous_spec: previous } : {}), ...(req.previousAnnotations ? { previous_annotations: req.previousAnnotations } : {}) })}
 </board_data>${instructionBlock(req.instruction)}${extension}
-只输出 JSON。`;
+只输出 JSON。spec 是必填字段：只要 cannotDraw 不为 true，就必须返回 spec（含 points/items），不能只返回 summary/assumptions。`;
 }
 
 // ===================== 手绘转图 =====================
@@ -347,7 +347,7 @@ ${SAFETY}
 
 ${FIGURE_DSL}
 
-输出 JSON 对象，字段：cannotDraw, reason, summary（一句话说明这是什么图）, assumptions[]（看不清或自行取舍之处，≤8 条）, spec。`;
+输出 JSON 对象，字段：cannotDraw, reason, summary（一句话说明这是什么图）, assumptions[]（看不清或自行取舍之处，≤8 条）, spec（必填，除非 cannotDraw 为 true）。`;
 
 export function sketchUserText(req: { subject: string; grade: string; nearbyText: string; instruction?: string; previous?: unknown }): string {
   const { subject, grade, nearbyText, previous } = req;
