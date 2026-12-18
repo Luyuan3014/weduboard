@@ -486,7 +486,7 @@ div.pending .menu-check { padding: 4px 0; }
 .drop-hint > div { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px 16px; box-shadow: var(--shadow); font-size: 15px; color: var(--ink); }
 
 /* ---------- 题图 ---------- */
-.figure-box { margin: 8px 0; border: 1px solid var(--line); border-radius: 8px; background: #fff; overflow: hidden; }
+.figure-box { position: relative; margin: 8px 0; border: 1px solid var(--line); border-radius: 8px; background: #fff; overflow: hidden; }
 .figure-box canvas { display: block; width: 100%; height: auto; }
 .figure-box.is-missing, .figure-box.is-pending { padding: 10px 12px; font-size: 13px; color: #7a4500; background: #fff4dc; border: 1px dashed #e0a73a; }
 .fig-attach, .fig-crop, .fig-pick, .fig-reuse { display: flex; flex-direction: column; gap: 8px; }
@@ -603,6 +603,92 @@ div.pending .menu-check { padding: 4px 0; }
   accent-color: var(--accent); cursor: pointer;
 }
 .fig-size-pct { min-width: 38px; text-align: right; font-size: 12px; font-weight: 600; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+
+/* 图片单独放大查看：入口按钮 + 全屏灯箱 */
+.fig-zoom-btn {
+  position: absolute; top: 5px; right: 5px; z-index: 2;
+  display: inline-flex; align-items: center; gap: 3px;
+  height: 22px; padding: 0 6px; border-radius: 6px;
+  border: 1px solid rgba(15, 23, 42, 0.12);
+  background: rgba(255, 255, 255, 0.92);
+  color: var(--ink-2); font-size: 11px; font-weight: 500; line-height: 1;
+  cursor: zoom-in; opacity: 0.9;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08);
+  transition: opacity 0.15s, color 0.15s, border-color 0.15s, background 0.15s;
+}
+.figure-box:hover .fig-zoom-btn, .fig-preview-wrap:hover .fig-zoom-btn, .studio-canvas-wrap:hover .fig-zoom-btn { opacity: 1; }
+.fig-zoom-btn:hover, .fig-zoom-btn:focus-visible { color: var(--accent); border-color: var(--accent); background: #fff; }
+.qcard.is-present .fig-zoom-btn { height: 28px; padding: 0 9px; font-size: 13px; }
+.fig-preview-wrap { position: relative; align-self: flex-start; max-width: 100%; }
+.fig-preview-wrap .fig-ai-canvas { display: block; cursor: zoom-in; }
+.studio-canvas-wrap { position: relative; }
+.studio-canvas-wrap .studio-canvas { display: block; cursor: zoom-in; }
+
+.choice-backdrop.fig-viewer-backdrop { z-index: 160; padding: 14px; }
+.fig-viewer {
+  width: min(1400px, 96vw); height: min(920px, 92vh);
+  background: var(--panel); border-radius: 16px; box-shadow: var(--shadow-modal);
+  display: flex; flex-direction: column; overflow: hidden; outline: none;
+  animation: pop-in 0.18s cubic-bezier(0.16, 1, 0.3, 1);
+}
+.fig-viewer-head {
+  display: flex; align-items: center; gap: 10px; padding: 10px 14px 10px 16px;
+  border-bottom: 1px solid var(--line); background: #fff; flex: none;
+}
+.fig-viewer-title { flex: 0 1 auto; display: inline-flex; align-items: center; gap: 8px; min-width: 0; font-size: 14px; font-weight: 600; color: var(--ink); }
+.fig-viewer-title > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fig-viewer-badge {
+  flex: none; display: inline-flex; align-items: center; height: 20px; padding: 0 7px; border-radius: 10px;
+  font-size: 11px; font-weight: 500; color: var(--ink-2); background: var(--surface-subtle); border: 1px solid var(--line);
+  white-space: nowrap;
+}
+.fig-viewer-badge.is-vector { color: var(--accent); background: var(--accent-soft); border-color: var(--accent-border); }
+.fig-viewer-hint { margin-left: auto; font-size: 12px; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fig-viewer-close { flex: none; }
+.fig-viewer-stage {
+  position: relative; flex: 1; min-height: 0; overflow: hidden;
+  background-color: #f3f4f6;
+  background-image: radial-gradient(rgba(15, 23, 42, 0.08) 1px, transparent 1px);
+  background-size: 20px 20px;
+  touch-action: none; user-select: none; -webkit-user-select: none;
+}
+.fig-viewer-stage.can-pan { cursor: grab; }
+.fig-viewer-stage.is-dragging { cursor: grabbing; }
+.fig-viewer-content {
+  position: absolute; left: 0; top: 0; transform-origin: 0 0;
+  background: #fff; box-shadow: 0 2px 18px rgba(15, 23, 42, 0.12); overflow: hidden;
+}
+.fig-viewer-svg, .fig-viewer-svg svg { width: 100%; height: 100%; display: block; }
+.fig-viewer-raster { width: 100%; height: 100%; display: block; }
+.fig-viewer-state { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 8px; color: var(--ink-3); font-size: 13px; }
+.fig-viewer-foot {
+  display: flex; align-items: center; gap: 12px; padding: 8px 14px;
+  border-top: 1px solid var(--line); background: #fff; flex: none;
+}
+.fig-viewer-controls { display: inline-flex; align-items: center; gap: 4px; flex: none; }
+.fig-viewer-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+  height: 30px; min-width: 30px; padding: 0 8px; border-radius: 8px;
+  border: 1px solid var(--line); background: #fff; color: var(--ink-2);
+  font-size: 12.5px; font-weight: 500; cursor: pointer;
+  transition: background 0.15s, border-color 0.15s, color 0.15s;
+}
+.fig-viewer-btn:hover:not(:disabled) { border-color: var(--line-2); background: var(--surface-subtle); color: var(--ink); }
+.fig-viewer-btn.is-on { color: var(--accent); border-color: var(--accent-border); background: var(--accent-soft); }
+.fig-viewer-pct {
+  min-width: 56px; height: 30px; padding: 0 8px; border-radius: 8px; border: 1px solid transparent; background: transparent;
+  font-size: 12.5px; font-weight: 600; color: var(--ink); font-variant-numeric: tabular-nums; cursor: pointer;
+}
+.fig-viewer-pct:hover { background: var(--surface-subtle); }
+.fig-viewer-sep { width: 1px; height: 18px; background: var(--line); margin: 0 4px; }
+.fig-viewer-note { flex: 1; min-width: 0; text-align: right; font-size: 12px; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+@media (max-width: 640px) {
+  .choice-backdrop.fig-viewer-backdrop { padding: 0; }
+  .fig-viewer { width: 100%; height: 100%; max-height: 100%; border-radius: 0; }
+  .fig-viewer-hint { display: none; }
+  .fig-viewer-note { display: none; }
+  .fig-viewer-foot { justify-content: center; }
+}
 
 /* AI 生图等待动效：学科中性的画布光感扫描 + 抽象星芒构图框 */
 .fig-anim-card {

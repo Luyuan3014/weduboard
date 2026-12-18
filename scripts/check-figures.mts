@@ -507,4 +507,48 @@ const mirror = {
   ok('渲染器：几何/坐标（含渐近线与阴影）/立体/数轴/条形·折线·扇形图/电路与力学示意都能绘制且参数全为有限数；点名自动避让到图形外侧；下标与单位排版');
 }
 
+// ====================== 题图放大查看：缩放/平移 ======================
+{
+  const vm = await import(src('figures/viewerMath.ts'));
+  // 适应窗口：完整放进视口（留边距），并限制在最小/最大倍率内
+  const fit = vm.fitViewerZoom(1000, 700, 1200, 600);
+  assert.ok(Math.abs(fit - (1000 - 48) / 1200) < 1e-9, '按较紧的一边适应窗口');
+  assert.ok(Math.abs(vm.fitViewerZoom(1000, 700, 1200, 600, 0) - 1000 / 1200) < 1e-9, '无内边距时按宽度适应');
+  assert.equal(vm.fitViewerZoom(100, 100, 100000, 100000), vm.VIEWER_MIN_ZOOM, '极小视口不低于最小倍率');
+  assert.equal(vm.fitViewerZoom(100000, 100000, 10, 10), vm.VIEWER_MAX_ZOOM, '超大视口不超过最大倍率');
+  assert.equal(vm.fitViewerZoom(0, 700, 1200, 600), 1, '未测量视口回退 100%');
+
+  // 档位步进：从任意倍率往上/往下走，边界停住
+  assert.equal(vm.stepViewerZoom(1, 1), 1.25);
+  assert.equal(vm.stepViewerZoom(1, -1), 0.75);
+  assert.equal(vm.stepViewerZoom(1.1, 1), 1.25, '非整数倍率跳到下一档');
+  assert.equal(vm.stepViewerZoom(1.1, -1), 1);
+  assert.equal(vm.stepViewerZoom(vm.VIEWER_MAX_ZOOM, 1), vm.VIEWER_MAX_ZOOM);
+  assert.equal(vm.stepViewerZoom(vm.VIEWER_MIN_ZOOM, -1), vm.VIEWER_MIN_ZOOM);
+
+  // 以鼠标位置为锚点缩放：锚点下的图像坐标保持不动
+  const vw = 1000, vh = 700, natW = 1200, natH = 600;
+  const start = vm.clampViewerPan({ zoom: 1, tx: 0, ty: 0 }, vw, vh, natW, natH);
+  const ax = 640, ay = 300;
+  const imgX0 = (ax - start.tx) / start.zoom;
+  const imgY0 = (ay - start.ty) / start.zoom;
+  const zoomed = vm.zoomViewerAt(start, 2, ax, ay, vw, vh, natW, natH);
+  assert.equal(zoomed.zoom, 2);
+  assert.ok(Math.abs((ax - zoomed.tx) / zoomed.zoom - imgX0) < 1e-9, '锚点 X 不变');
+  assert.ok(Math.abs((ay - zoomed.ty) / zoomed.zoom - imgY0) < 1e-9, '锚点 Y 不变');
+  assert.equal(vm.zoomViewerAt(start, 999, ax, ay, vw, vh, natW, natH).zoom, vm.VIEWER_MAX_ZOOM, '缩放上限');
+  assert.equal(vm.zoomViewerAt(start, 0.001, ax, ay, vw, vh, natW, natH).zoom, vm.VIEWER_MIN_ZOOM, '缩放下限');
+
+  // 平移限制：图比视口小时居中；放大后不露出视口外空白
+  const small = vm.clampViewerPan({ zoom: 0.5, tx: 999, ty: -999 }, vw, vh, natW, natH);
+  assert.equal(small.tx, (vw - natW * 0.5) / 2);
+  assert.equal(small.ty, (vh - natH * 0.5) / 2);
+  const big = vm.clampViewerPan({ zoom: 2, tx: 500, ty: -9999 }, vw, vh, natW, natH);
+  assert.equal(big.tx, 0, '向右不露白');
+  assert.equal(big.ty, vh - natH * 2, '向下不露白');
+  assert.equal(vm.panViewerBy(zoomed, 99999, -99999, vw, vh, natW, natH).tx, 0);
+  assert.equal(vm.panViewerBy(zoomed, -99999, 99999, vw, vh, natW, natH).ty, 0);
+  ok('放大查看：适应窗口、档位步进、鼠标锚点缩放不漂移、平移边界不露白');
+}
+
 console.log(`\n全部 ${n} 项通过。`);
