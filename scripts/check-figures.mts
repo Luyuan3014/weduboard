@@ -296,6 +296,73 @@ const tri = {
   ok('前端：只发送题目文字与已确认图形条件；调整要求拦个人信息/超长并提示题图不画答案；不合法描述不渲染；AI 图按普通题图参与待补图、导出、GC；描述被篡改只丢元数据');
 }
 
+// 平抛实验：平台边缘 (8,4)，垂足 (8,0)，原地面向右仅余 1.5 个单位。
+const platform = parseFigureSpec({
+  version: 1, kind: 'diagram',
+  points: [
+    ...Object.entries({ P: [3,4], E: [8,4], G1: [-0.5,0], G2: [9.5,0] }).map(([id, at]) => ({ id, at, label: '' })),
+    { id: 'F', foot: 'E', line: ['G1','G2'], label: '' },
+  ],
+  items: [
+    { type: 'surface', from: 'P', to: 'E' }, { type: 'surface', from: 'G1', to: 'G2' },
+    { type: 'segment', from: 'E', to: 'F', label: 'h', style: 'dashed', arrow: 'both' },
+  ],
+}).spec;
+const flight = {
+  target: 'explanation', subject: '物理', previous: platform, extendStem: true,
+  instruction: '', figureConditions: '考查知识点：平抛运动、动量守恒定律',
+  question: { stem: '平台右边缘距水平地面的高度 $h=0.784\\ \\mathrm{m}$。两球正碰后均沿水平方向飞出平台边缘。A、B 的落点到平台边缘在地面上投影点的水平距离分别为 $x_A=0.160\\ \\mathrm{m}$、$x_{B}=64\\ \\mathrm{cm}$。', options: [] },
+};
+const mirror = {
+  ...flight, question: { ...flight.question, stem: flight.question.stem.replace('右边缘','左边缘') },
+  previous: { ...platform, points: platform.points.map(p => p.at ? { ...p, at: [-p.at[0], p.at[1]] } : p) },
+};
+{
+  const { makeFigureValidator } = await import(srv('routes/figure.ts'));
+  const ai = await import(src('figures/ai/aiFigure.ts'));
+  const validate = makeFigureValidator(flight);
+  const delta = (a: number[], b: number[]) => ({
+    points: [{ id: 'QA', at: a, label: '', dot: 'solid' }, { id: 'QB', at: b, label: '', dot: 'solid' }],
+    items: ['A','B'].map(id => ({ type: 'segment', from: 'F', to: 'Q' + id, label: 'x_' + id, style: 'dashed', arrow: 'end' })),
+  });
+  for (const attempt of [0, 1]) {
+    const bad = { spec: delta([0.9,1.1], [7.4,1.9]) };
+    assert.match(validate(bad, attempt).join(), /落点/);
+    assert.equal(ai.candidateFromResponse(bad, flight.question, 'explanation').ok, false);
+    assert.match(validate({ spec: delta([7.8,0], [7.2,0]) }, attempt).join(), /右侧/);
+    assert.match(validate({ spec: delta([8.2,0.1], [8.8,0]) }, attempt).join(), /地面/);
+    assert.match(validate({ spec: delta([8.8,0], [8.2,0]) }, attempt).join(), /射程/);
+    assert.match(validate({ spec: delta([8.4,0], [8.8,0]) }, attempt).join(), /射程/);
+    assert.deepEqual(validate({ spec: delta([8.2,0], [8.8,0]) }, attempt), []);
+  }
+  assert.match(makeFigureValidator(mirror)({ spec: delta([-7.8,0], [-7.2,0]) }, 1).join(), /左侧/);
+  assert.deepEqual(makeFigureValidator(mirror)({ spec: delta([-8.2,0], [-8.8,0]) }, 1), []);
+  const reversed = delta([8.2,0], [8.8,0]);
+  reversed.items[0].arrow = 'start';
+  assert.match(validate({ spec: reversed }, 1).join(), /箭头/);
+  const renamed = { points: [{ id: 'M', at: [7,0], dot: 'solid' }], items: [{ type: 'segment', from: 'M', to: 'F' }] };
+  assert.match(validate({ spec: renamed }, 1).join(), /右侧/);
+  assert.match(validate({ spec: { items: [{ type: 'polyline', points: ['E', [7.5,3], [7,0]] }] } }, 1).join(), /右侧/);
+  assert.match(validate({ spec: { items: [{ type: 'force', at:'E', angle:180, label:'v_A' }] } }, 1).join(), /水平向右/);
+  assert.deepEqual(validate({ spec: { items: [{ type: 'segment', from:'E', to:'P', arrow:'start', label:'v_B' }] } }, 1), []);
+  const lines = { ...platform, items: platform.items.map(it => it.type === 'surface' ? { ...it, type:'segment' } : it) };
+  assert.match(makeFigureValidator({ ...flight, previous: lines })({ spec: delta([7,0], [4,0]) }, 1).join(), /右侧/);
+  assert.deepEqual(makeFigureValidator({ ...flight, question: { stem: '用力传感器测量拉力。' } })({ spec: renamed }, 1), []);
+  const solved = dsl.localFigure(flight);
+  assert.ok(solved && dsl.figureAdditions(platform, solved.spec));
+  const { pts } = resolveFigure(solved.spec);
+  for (const [id, x] of [['QA',0.16], ['QB',0.64]] as const) {
+    const p = pts.get(id)!;
+    assert.equal(p.y, 0);
+    assert.ok(Math.abs(p.x - (8 + 4 * x / 0.784)) < 1e-9);
+  }
+  assert.equal(dsl.localFigure({ ...flight, instruction: '只画速度箭头' }), undefined);
+  assert.equal(dsl.localFigure({ ...flight, target: 'stem' }), undefined);
+  assert.equal(dsl.localFigure({ ...flight, figureConditions: '另一个图形条件' }), undefined);
+  assert.equal(dsl.localFigure({ ...flight, question: { stem: flight.question.stem.replace('0.784', '0') } }), undefined);
+  ok('平抛落点同侧、在地面且远近正确；两轮校验与前端拒绝错误图，本机按高度和混合单位构造');
+}
+
 // ====================== 渲染器（记录型假 Canvas） ======================
 {
   const render = await import(src('figures/ai/render.ts'));
@@ -357,6 +424,38 @@ const tri = {
     if (name === 'circle') assert.match(svg, /A[\d. ]+A[\d. ]+/);
   }
   ok('原生 SVG 与画布尺寸一致，弧线极值、非等比端点、整圆、文字转义、虚线和嵌套裁剪');
+  for (const req of [flight, mirror]) {
+    const base = req.previous;
+    const { spec } = dsl.localFigure(req);
+    const layer = render.annotationLayer(base, spec);
+    const { width, height, left, top, baseSize } = layer;
+    assert.deepEqual(baseSize, render.figureSize(base));
+    assert.ok(width > baseSize.width && height > baseSize.height);
+    assert.equal(left > 0, req === mirror);
+    const canvas = makeCtx();
+    layer.draw(canvas.ctx);
+    const landings = canvas.calls.filter(c => c.m === 'arc').map(c => c.a);
+    assert.equal(landings.length, 2);
+    const original = makeCtx();
+    render.drawFigure(original.ctx, base);
+    const [edgeX, edgeY] = original.calls.find(c => c.m === 'lineTo')!.a.map(Number);
+    const groundY = edgeY + 4 * (baseSize.width - 96) / 10;
+    const origin = edgeX + left;
+    for (const [x, y] of landings) {
+      assert.ok(Number(x) > 0 && Number(x) < width && Number(y) > edgeY && Number(y) < height);
+      assert.equal(Number(x) > origin, req === flight);
+      assert.equal(Number(y), groundY + top);
+    }
+    assert.ok(Math.abs(Number(landings[1][0]) - origin - 4 * (Number(landings[0][0]) - origin)) < 1e-6);
+    const svg = renderFigureSvg(spec, makeCtx().ctx, base);
+    assert.ok(svg.includes('viewBox="0 0 ' + width + ' ' + height + '"') && svg.includes('translate(' + left + ' ' + top + ')'));
+    const paths = { ...base, items: [...base.items, ...spec.items.filter(it => it.type === 'function')] };
+    assert.ok(render.annotationLayer(base, paths).width > baseSize.width, '只画抛物线时也应看到完整轨迹');
+    const huge = structuredClone(spec);
+    huge.points.at(-1).at = [1e10, 0];
+    assert.throws(() => render.annotationLayer(base, huge), /超出/);
+  }
+  ok('左右平抛补白后保持底图比例、落点和 1:4 射程，Canvas 与 SVG 一致，拒绝超大画布');
   {
     const track = parseFigureSpec({
       version: 1, kind: 'diagram',
@@ -380,12 +479,12 @@ const tri = {
     const spec = parseFigureSpec(out.spec).spec;
     assert.notDeepEqual(render.figureSize(spec), size, '此例若按整张图重新取景会缩小题图');
     const overlay = makeCtx();
-    render.drawFigureAnnotations(overlay.ctx, track, spec);
+    render.annotationLayer(track, spec).draw(overlay.ctx);
     const ball = original.calls.filter(c => c.m === 'ellipse').at(-1)!.a.slice(0, 2);
     assert.deepEqual(overlay.calls.find(c => c.m === 'moveTo')!.a, ball, '箭头从原图 B 球球心出发');
     assert.deepEqual(overlay.texts.map(t => t.t), ['v']);
     assert.ok(!overlay.calls.some(c => c.m === 'ellipse' || c.m === 'fillRect'));
-    assert.throws(() => render.drawFigureAnnotations(overlay.ctx, track, { ...spec, points: [] }), /没有保留/);
+    assert.throws(() => render.annotationLayer(track, { ...spec, points: [] }), /没有保留/);
     const svg = renderFigureSvg(spec, makeCtx().ctx, track);
     assert.ok(svg.includes('viewBox="0 0 ' + size.width + ' ' + size.height + '"'));
     assert.ok(svg.includes('>v</text>') && svg.includes('>B</text>'));

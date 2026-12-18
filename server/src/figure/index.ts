@@ -1,6 +1,7 @@
 // AI 题图绘图描述语言的公共入口（前后端共用，无依赖）。
 import { checkFigure, resolveFigure, type CheckContext, type FigureIssue, type Resolved } from './geometry.js';
-import { conditionErrors } from './conditions.js';
+import { conditionErrors, mathText } from './conditions.js';
+import { explainProjectile } from './projectile.js';
 import { constructTriangle, explainHypotenuse } from './triangle.js';
 import { parseFigureSpec, type FigureSpec } from './spec.js';
 
@@ -57,14 +58,22 @@ export function localFigure(req: {
   subject: string; instruction: string; figureConditions: string;
   previous?: unknown; extendStem?: boolean; referenceImage?: string; parentSpec?: unknown;
 }) {
-  if ((req.previous && !req.extendStem) || req.referenceImage || req.parentSpec || req.instruction.trim() || req.figureConditions.trim()) return;
-  if (req.subject && !/^(数学|math)$/.test(req.subject)) return;
-  const triangle = constructTriangle(req.question.stem);
-  if (!triangle) return;
-  const spec = req.target === 'explanation' ? explainHypotenuse(triangle, req.question, req.previous) : triangle;
+  if ((req.previous && !req.extendStem) || req.referenceImage || req.parentSpec || req.instruction.trim()) return;
+  const conditions = req.figureConditions.trim();
+  const triangle = !conditions && /^(数学|math)?$/.test(req.subject) && constructTriangle(req.question.stem);
+  let spec: FigureSpec | undefined, summary: string;
+  if (triangle) {
+    spec = req.target === 'explanation' ? explainHypotenuse(triangle, req.question, req.previous) : triangle;
+    summary = req.target === 'stem' ? '已在本机按题干条件构造三角形，未调用模型。' : '已在本机按勾股定理核对并标出斜边长度，未调用模型。';
+  } else {
+    if (req.target !== 'explanation' || !req.extendStem || !req.previous || !/^(物理|physics)?$/.test(req.subject)) return;
+    // 综合题只列考查知识点时，没有额外的画图约束。
+    if (conditions && !/^考查知识点：[^\n]*$/.test(conditions)) return;
+    spec = explainProjectile(req.previous, mathText(req.question.stem));
+    summary = '已按平台高度和水平射程在本机绘制平抛轨迹和地面落点。';
+  }
   if (!spec) return;
   const a = analyzeFigure(spec, { target: req.target, givenText: req.question.stem });
   if (!a.spec || a.errors.length || a.issues.length) return;
-  const summary = req.target === 'stem' ? '已在本机按题干条件构造三角形，未调用模型。' : '已在本机按勾股定理核对并标出斜边长度，未调用模型。';
   return { cannotDraw: false, reason: '', spec: a.spec, summary, assumptions: [], issues: [] };
 }

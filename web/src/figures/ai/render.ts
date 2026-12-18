@@ -181,32 +181,78 @@ export function drawFigure(ctx: Ctx, spec: FigureSpec, W = FIGURE_RENDER_WIDTH):
   return size;
 }
 
-/** 增补层只借用题图的坐标变换。新增点不参与取景，也不重新排列题图标签。 */
-export function drawFigureAnnotations(ctx: Ctx, stem: FigureSpec, spec: FigureSpec, W = FIGURE_RENDER_WIDTH) {
+/** 锁定底图比例和标签布局。示意图新增点超出画幅时只补白，不缩放或挪动图元。 */
+export function annotationLayer(stem: FigureSpec, spec: FigureSpec, W = FIGURE_RENDER_WIDTH) {
   const additions = figureAdditions(stem, spec);
   if (!additions) throw new Error('解析图没有保留当前题图，已停止绘制。请重新生成解析标注。');
   const layout = sceneLayout(stem, resolveFigure(stem), W);
-  ctx.save();
-  ctx.lineCap = ctx.lineJoin = 'round';
-  drawScene(ctx, { ...spec, ...additions, axes: undefined }, resolveFigure(spec), W, layout);
-  ctx.restore();
+  const resolved = resolveFigure(spec);
+  const { size, toPx, U, world, plot } = layout;
+  let left = 0, right = 0, top = 0, bottom = 0;
+  if (stem.kind === 'diagram') {
+    // 高窄底图可能自带横向空白。即使不扩画布，也要让函数和裁剪范围包含新增点。
+    const include = (p: Vec) => {
+      world.minX = Math.min(world.minX, p.x);
+      world.maxX = Math.max(world.maxX, p.x);
+      world.minY = Math.min(world.minY, p.y);
+      world.maxY = Math.max(world.maxY, p.y);
+    };
+    for (const point of additions.points) include(resolved.pts.get(point.id)!);
+    for (const it of additions.items) {
+      if (it.type === 'polyline') {
+        for (const p of it.points) if (typeof p !== 'string') include({ x: evalConst(p[0]), y: evalConst(p[1]) });
+      } else if (it.type === 'function' && it.domain) {
+        const f = compileFn(it.expr);
+        for (const x of it.domain.map(evalConst)) if (Number.isFinite(f(x))) include({ x, y: f(x) });
+      }
+    }
+    const min = toPx({ x: world.minX, y: world.maxY });
+    const max = toPx({ x: world.maxX, y: world.minY });
+    left = Math.max(0, Math.round(16 * U - min.x));
+    right = Math.max(0, Math.round(max.x + 16 * U - size.width));
+    top = Math.max(0, Math.round(16 * U - min.y));
+    bottom = Math.max(0, Math.round(max.y + (stem.caption ? 34 : 16) * U - size.height));
+    plot.x = min.x + left;
+    plot.y = min.y + top;
+    plot.w = max.x - min.x;
+    plot.h = max.y - min.y;
+  }
+  const width = size.width + left + right, height = size.height + top + bottom;
+  if (!(width <= W * 2 && height <= W * 2)) throw new Error('解析标注超出可绘制范围，请缩短示意图的标注距离。');
+  layout.size = { width, height };
+  layout.toPx = v => {
+    const p = toPx(v);
+    return { x: p.x + left, y: p.y + top };
+  };
+  return {
+    width, height, left, top, baseSize: size,
+    draw(ctx: Ctx) {
+      ctx.save();
+      ctx.lineCap = ctx.lineJoin = 'round';
+      drawScene(ctx, { ...spec, ...additions, axes: undefined }, resolved, width, layout);
+      ctx.restore();
+    },
+  };
 }
 
 export type StemLayer = { spec: FigureSpec; image: CanvasImageSource & RenderResult };
 
 /** 浏览器：锁定题图时在新画布上复制已核对的原图，不改动缓存中的题图。 */
 export function renderFigureCanvas(spec: FigureSpec, W = FIGURE_RENDER_WIDTH, stem?: StemLayer): HTMLCanvasElement {
-  const { width, height } = figureSize(stem?.spec ?? spec, W);
+  const layer = stem && annotationLayer(stem.spec, spec, W);
+  const { width, height } = layer ?? figureSize(spec, W);
   const c = document.createElement('canvas');
   c.width = width;
   c.height = height;
   const ctx = c.getContext('2d');
   if (!ctx) throw new Error('浏览器无法创建画布');
-  if (stem) {
-    if (stem.image.width !== width || stem.image.height !== height)
+  if (stem && layer) {
+    if (stem.image.width !== layer.baseSize.width || stem.image.height !== layer.baseSize.height)
       throw new Error('题图尺寸与绘图描述不符，无法对齐解析标注。请先核对题图。');
-    ctx.drawImage(stem.image, 0, 0);
-    drawFigureAnnotations(ctx, stem.spec, spec, W);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, width, height);
+    ctx.drawImage(stem.image, layer.left, layer.top);
+    layer.draw(ctx);
   } else drawFigure(ctx, spec, W);
   return c;
 }

@@ -295,6 +295,7 @@ ${SAFETY}
 - target = "explanation"（解析图，只给老师看）：在题图基础上可加解析中用到的辅助线（用 "style":"dashed"）、关键推导结果。
 - 图与题干必须一致：直角、垂直、平行、中点、等长、角度、比例等条件要在坐标上真正成立（优先用 midpoint/foot/intersect/polar/rotate 等构造，而不是估算坐标）；题干没有给出的特殊关系不要画得「看起来成立」（例如一般三角形不要画成等腰或直角）。
 - 图上的点名、记号与题干一致；题干写「如图」但没给出的位置关系，按最常见、最自然的教材画法补全，并写进 assumptions。
+- 运动示意图的出发点、运动方向、轨迹、落点和距离标注必须与物理过程一致。平抛从台边水平飞出，轨迹沿飞出方向向下弯曲；落点在该侧地面，水平射程从台边的地面投影量起，按同一比例表示远近。画幅不足也不能反向、悬空或用斜线表示水平距离。
 
 ${FIGURE_DSL}
 若题目无法用以上图元表达（实物照片、复杂曲面、地图、显微图像等），输出 {"cannotDraw":true,"reason":"…"}。
@@ -316,7 +317,7 @@ export function figureUserText(req: FigureRequest): string {
   const { type, stem, options, knowledgePoints } = req.question;
   const question = target === 'stem' ? { type, stem, options, knowledgePoints } : req.question;
   const extension = req.extendStem
-    ? `\n本题题图 previous_spec 已锁定，系统保留所有点位、图元、标注和原画幅。直接引用原有点名，在原画幅内标注，保证箭头和文字完整可见。
+    ? `\n本题题图 previous_spec 已锁定，系统保留原图所有点位、图元、标注和比例。直接引用原有点名。diagram 可在原图外新增点，系统会扩展画布，必要时用 segment 延长地面。位置关系优先，禁止为适应画幅改变物理条件。
 spec 只返回新增的 points 和 items（${ANNOTATION_ITEMS.join('、')}），不要填充、重复原图元或重新定义已有点。若有 previous_annotations，按要求调整它，返回调整后要保留的全部解析标注。无法在原图上标注时返回 cannotDraw 和原因。`
     : '';
   const referenceHint = req.referenceKind === 'parent'

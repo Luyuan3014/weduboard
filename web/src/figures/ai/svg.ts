@@ -1,6 +1,6 @@
 // 复用 drawFigure 的排版和图元路径。SVG 只接受固定的绘制操作，文字仅作 XML 文本。
 import { analyzeFigure, type FigureSpec } from './dsl';
-import { drawFigure, drawFigureAnnotations, type Ctx } from './render';
+import { annotationLayer, drawFigure, type Ctx } from './render';
 
 const escapeXml = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 function n(v: number) {
@@ -73,7 +73,17 @@ export function renderFigureSvg(spec: FigureSpec, measure: Pick<Ctx, 'measureTex
       parts.push(`<text x="${n(x)}" y="${n(y)}" fill="${ctx.fillStyle}" style="font: ${escapeXml(ctx.font)}" dominant-baseline="central" xml:space="preserve">${escapeXml(text)}</text>`);
     },
   };
-  const { width, height } = drawFigure(ctx, stem ?? a.spec);
-  if (stem) drawFigureAnnotations(ctx, stem, a.spec);
+  const layer = stem && annotationLayer(stem, a.spec);
+  if (layer) {
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, layer.width, layer.height);
+    parts.push(`<g transform="translate(${layer.left} ${layer.top})">`);
+  }
+  const base = drawFigure(ctx, stem ?? a.spec);
+  if (layer) {
+    parts.push('</g>');
+    layer.draw(ctx);
+  }
+  const { width, height } = layer ?? base;
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}"><defs>${defs.join('')}</defs>${parts.join('')}</svg>`;
 }

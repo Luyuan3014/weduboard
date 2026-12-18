@@ -1,5 +1,6 @@
 import type { FigureSpec } from './spec.js';
 import type { CheckContext, Resolved } from './geometry.js';
+import { projectileErrors } from './projectile.js';
 
 /** 只匹配明确给出的条件和所求量，保留标点区分「求 AB」与「求 AB 的中点」。 */
 export function mathText(text: string): string {
@@ -35,7 +36,7 @@ function soughtQuantities(text: string) {
 export function conditionErrors(spec: FigureSpec, r: Resolved, ctx: CheckContext): string[] {
   if (!ctx.givenText) return [];
   const text = mathText(ctx.givenText);
-  const errors = new Set<string>();
+  const errors = new Set(ctx.target === 'explanation' ? projectileErrors(spec, r, text) : []);
   const names = new Map(spec.points.map(p => [p.id, p.label || p.id]));
   if (spec.kind === 'geometry' || spec.kind === 'coordinate') {
     const pts = new Map([...names].map(([id, name]) => [name, r.pts.get(id)!]));

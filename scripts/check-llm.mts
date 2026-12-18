@@ -61,6 +61,9 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     case 'rule-figure':
       return ok({ spec: { version: 1, kind: 'geometry', points: [{ id:'A', at:[0,0] }, { id:'B', at:[5,0] }],
         items: [{ type:'segment', from:'A', to:'B', label: k === 1 ? '5' : '?' }] } });
+    case 'projectile':
+      return ok({ spec: { points: [{ id:'QA', at: k === 2 ? [5,0] : [2,1], dot:'solid' }],
+        items: [{ type:'segment', from:'F', to:'QA', label:'x_A', arrow:'end' }] } });
     case 'stream-basic': {
       const s = sse(res);
       s.raw(': keep-alive\n\n');
@@ -508,6 +511,24 @@ try {
       assert.ok(!JSON.stringify(reqs('rule-figure')[0].body).includes('仅限教师'));
       assert.deepEqual((await (await post(remote)).json()).spec, result.spec);
       assert.equal(reqs('rule-figure').length, 2);
+      config.ai.model = 'projectile';
+      const flight = {
+        requestId: 'flight_local', subject: '物理', target: 'explanation', extendStem: true,
+        question: { ...input.question, type: '实验', stem: '小球从平台右边缘水平飞出，距地面高度 h=2 m，落点水平距离 x_A=1 m。' },
+        previous: { version: 1, kind: 'diagram',
+          points: Object.entries({ O:[0,2], E:[4,2], L:[0,0], F:[4,0], R:[6,0] }).map(([id, at]) => ({ id, at })),
+          items: [{ type:'surface', from:'O', to:'E' }, { type:'surface', from:'L', to:'R' }] },
+      };
+      assert.equal((await (await post(flight)).json()).timing.calls, 0);
+      const adjust = { ...flight, requestId:'flight_repair', instruction:'请标出落点' };
+      const corrected = await (await post(adjust)).json();
+      assert.equal(corrected.timing.calls, 2);
+      assert.match(JSON.stringify(reqs('projectile')[1].body), /右侧地面/);
+      assert.deepEqual(corrected.spec.points.at(-1).at, [5,0]);
+      const invalid = await (await post({ ...adjust, requestId:'flight_bad' }, true)).text();
+      assert.match(invalid, /event: error[\s\S]*SCHEMA_INVALID/);
+      assert.doesNotMatch(invalid, /event: done/);
+      ok('平抛解析本机构造，调整时反馈实际落点错误，两次错误均不向前端返回图');
       config.ai.model = '404';
       const bad = await (await post({ ...remote, requestId:'rule_test_03' }, true)).text();
       assert.match(bad, /event: error/);

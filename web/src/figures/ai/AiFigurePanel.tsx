@@ -339,7 +339,7 @@ export function AiFigurePanel({ card, parentFigures = [], target, aiReady, onAtt
           {stemBase ? <>
             <FigureImage assetId={stem.assetId} width={stem.width} height={stem.height} maxH={150} label="本题题图" />
             {canExtendStem(stemBase) ? (
-              <p className="muted small">保留原图的位置、比例和标注，只在副本上加辅助线、箭头或文字。请核对新增标注。</p>
+              <p className="muted small">保留原图的相对位置、比例和标注，只在副本上添加解析。{stemBase.kind === 'diagram' && '新增点超出画幅时自动补白。'}请核对新增标注。</p>
             ) : (
               <p className="notice warn small">数轴和统计图暂不支持原图标注。取消锁定后可以另画解析图。</p>
             )}
