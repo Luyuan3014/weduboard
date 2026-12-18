@@ -177,6 +177,13 @@ export interface QuestionFigure {
   spec?: unknown;
 }
 
+/** 按小问分别生成的解析附图（只进教师版与题卡答案区）。 */
+export interface ExplanationFigureEntry {
+  key: string;
+  label: string;
+  figure: FigureRef;
+}
+
 export interface Question {
   type: QuestionType;
   stem: string;
@@ -190,6 +197,8 @@ export interface Question {
   figure?: QuestionFigure;
   /** 解析附图：只进教师版与题卡答案区，学生版绝不渲染 */
   explanationFigure?: FigureRef;
+  /** 多小问的解析附图：每个小问一张，学生版绝不渲染 */
+  explanationFigures?: ExplanationFigureEntry[];
   /** 模型判断本题是否需要配图（仅生成结果中出现，落地时转为 figure.required） */
   needsFigure?: boolean;
 }

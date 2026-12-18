@@ -4,7 +4,7 @@ import type { FigureRequestInput, FigureResponse } from '../../ai/api';
 import type { AiFigureMeta, Question } from '../../ai/types';
 import type { QuestionCard } from '../../cards/types';
 import type { ReasoningEffort } from '../../harness/api';
-import { analyzeFigure, figureAdditions, type FigureIssue, type FigureSpec } from './dsl';
+import { analyzeFigure, figureAdditions, partText, type FigureIssue, type FigureSpec, type QuestionPart } from './dsl';
 
 /** 调整要求长度上限（与后端 FIGURE_INSTRUCTION_MAX 一致） */
 export const FIGURE_INSTRUCTION_MAX = 200;
@@ -71,10 +71,12 @@ export function figureConditionsOf(card: QuestionCard): string {
 export function buildFigureRequest(
   card: QuestionCard,
   target: FigureTarget,
-  opts: { requestId: string; instruction: string; previous?: FigureSpec; stemBase?: FigureSpec; effort?: ReasoningEffort },
+  opts: { requestId: string; instruction: string; previous?: FigureSpec; stemBase?: FigureSpec; part?: QuestionPart; effort?: ReasoningEffort },
 ): FigureRequestInput {
   const q = card.question;
   const p = card.gen?.params ?? card.source?.params;
+  const part = opts.part;
+  const pick = (s: string) => (part ? partText(s, part.key) ?? s : s);
   return {
     requestId: opts.requestId,
     target,
@@ -82,14 +84,15 @@ export function buildFigureRequest(
       type: q.type,
       stem: q.stem.slice(0, 3000),
       options: q.options.slice(0, 6).map((o) => ({ label: o.label.slice(0, 4), text: o.text.slice(0, 800) })),
-      answer: q.answer.slice(0, 1500),
-      explanation: q.explanation.slice(0, 4000),
+      answer: pick(q.answer).slice(0, 1500),
+      explanation: pick(q.explanation).slice(0, 4000),
       knowledgePoints: q.knowledgePoints.slice(0, 6).map((k) => k.slice(0, 40)),
     },
     subject: (p?.subject ?? '').slice(0, 20),
     grade: (p?.grade ?? '').slice(0, 20),
     figureConditions: figureConditionsOf(card),
     instruction: normalizeInstruction(opts.instruction),
+    ...(part ? { part } : {}),
     ...(opts.effort ? { effort: opts.effort } : {}),
     ...(opts.stemBase && target === 'explanation'
       ? { extendStem: true, previous: opts.stemBase, previousAnnotations: opts.previous && figureAdditions(opts.stemBase, opts.previous) }

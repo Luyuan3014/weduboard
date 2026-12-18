@@ -95,8 +95,9 @@ export function branchGen(params: GenParams, from: BranchSource, batchId: string
 
 /** 子题的初始内容：审核状态不继承（一律待审核）；题图不继承（需要图的标「待补图」，由老师确认后再挂）。 */
 export function childQuestion(q: Question): Question {
-  const { figure, explanationFigure: _e, ...rest } = q;
+  const { figure, explanationFigure: _e, explanationFigures: _es, ...rest } = q;
   void _e;
+  void _es;
   return figure?.required ? { ...rest, figure: { required: true } } : rest;
 }
 

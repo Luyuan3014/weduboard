@@ -40,6 +40,13 @@ if (section('figures')) {
   assert.equal(clean.explanationFigure.origin, 'board-image');
   assert.equal(clean.explanationFigure.crop, undefined);
   assert.ok(!JSON.stringify(clean).includes('base64'));
+  const multi = model.sanitizeQuestionFigures(q('多问', { explanationFigures: [
+    { key: '1', label: '第（1）问', figure: fig('a_expl_1') },
+    { key: '1', label: '重复', figure: fig('a_expl_dup') },
+    { key: '2', label: '第（2）问', figure: { assetId: 'data:image/png;base64,AAAA', sha: 'x' } },
+    { key: '3', label: '第（3）问', figure: fig('a_expl_3') },
+  ] }));
+  assert.deepEqual(multi.explanationFigures?.map((e: { key: string; figure: { assetId: string } }) => [e.key, e.figure.assetId]), [['1', 'a_expl_1'], ['3', 'a_expl_3']]);
   ok('读取时题图只保留合法引用：内嵌 data URL / 非法 id 一律丢弃，题卡与试卷 JSON 不含 base64');
 
   // 引用收集：题卡（当前 + 版本 + 父题快照）、试卷
@@ -53,6 +60,17 @@ if (section('figures')) {
   // 学生版不取解析图
   assert.deepEqual(model.exportFigureIds(qa, 'student'), ['a_stem_1']);
   assert.deepEqual(model.exportFigureIds(qa, 'teacher'), ['a_stem_1', 'a_expl_1']);
+  const qMulti = q('多问', { figure: { required: true, image: fig('a_stem_m') }, explanationFigures: [
+    { key: '1', label: '第（1）问', figure: fig('a_expl_m1') },
+    { key: '2', label: '第（2）问', figure: fig('a_expl_m2') },
+  ] });
+  assert.deepEqual(new Set(model.questionAssetIds(qMulti)), new Set(['a_stem_m', 'a_expl_m1', 'a_expl_m2']));
+  assert.deepEqual(model.exportFigureIds(qMulti, 'student'), ['a_stem_m']);
+  assert.deepEqual(new Set(model.exportFigureIds(qMulti, 'teacher')), new Set(['a_stem_m', 'a_expl_m1', 'a_expl_m2']));
+  assert.notEqual(paperOps.questionHash(qMulti), paperOps.questionHash({ ...qMulti, explanationFigures: [
+    { ...qMulti.explanationFigures![0], figure: fig('a_expl_m1b', { sha: '2222222222222222' }) },
+    qMulti.explanationFigures![1],
+  ] }), '小问解析图变化也算内容改动');
   ok('导出取图：学生版只取题图，解析图只进教师版');
 
   // questionHash：旧题不变；换图算改动
@@ -179,6 +197,19 @@ if (section('export')) {
   for (const secret of ['EXPLIMG', 'ANSWER_SECRET', 'EXPL_SECRET', 'CHECK_SECRET', '待审核']) assert.ok(!stu.includes(secret), `学生版不得包含 ${secret}`);
   const tea = questionBlock(qq, { index: 0, withAnswer: true, pendingMark: true, figures: urls }).serialize();
   for (const s2 of ['STEMIMG', 'EXPLIMG', 'ANSWER_SECRET', 'EXPL_SECRET', '待审核']) assert.ok(tea.includes(s2), `教师版应包含 ${s2}`);
+  const qParts = q('多小问', {
+    answer: 'ANS_MULTI', explanation: 'EXPL_MULTI',
+    figure: { required: true, image: fig('a_stem_x') },
+    explanationFigures: [
+      { key: '1', label: '第（1）问', figure: fig('a_expl_p1') },
+      { key: '2', label: '第（2）问', figure: fig('a_expl_p2') },
+    ],
+  });
+  const urls2 = new Map([['a_stem_x', 'data:image/png;base64,STEMIMG'], ['a_expl_p1', 'data:image/png;base64,EXPLP1'], ['a_expl_p2', 'data:image/png;base64,EXPLP2']]);
+  const stu2 = questionBlock(qParts, { index: 0, withAnswer: false, figures: urls2 }).serialize();
+  for (const secret of ['EXPLP1', 'EXPLP2', 'ANS_MULTI', 'EXPL_MULTI', '第（1）问', '第（2）问']) assert.ok(!stu2.includes(secret), `学生版不得包含 ${secret}`);
+  const tea2 = questionBlock(qParts, { index: 0, withAnswer: true, figures: urls2 }).serialize();
+  for (const s2 of ['EXPLP1', 'EXPLP2', '第（1）问', '第（2）问']) assert.ok(tea2.includes(s2), `教师版应包含 ${s2}`);
   ok('学生版：有题图，无答案、解析、解析图、警示与审核信息（即使误传解析图 URL）；教师版全部包含');
 
   const need = q('如图，求 x', { figure: { required: true } });

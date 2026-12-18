@@ -8,6 +8,7 @@ import { parseFigureSpec, type FigureSpec } from './spec.js';
 export * from './expr.js';
 export * from './spec.js';
 export * from './geometry.js';
+export * from './parts.js';
 
 export interface FigureTiming {
   modelMs: number;

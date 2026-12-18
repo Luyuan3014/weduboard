@@ -1,7 +1,7 @@
 // 导出用的题目 DOM（内联样式，独立于应用样式；公式用 KaTeX 渲染）。
 import type { Question } from '../ai/types';
 import { renderMathHtml } from '../ui/math';
-import { normalizeFigureScale } from '../figures/model';
+import { explanationFiguresOf, normalizeFigureScale } from '../figures/model';
 import { formatScore } from '../exam/paperOps';
 import { normalizeKnowledgePoints } from '../ai/knowledge';
 import type { FigurePosition } from '../exam/types';
@@ -139,11 +139,18 @@ export function questionBlock(q: Question, o: BlockOpts): HTMLElement {
     const kps = o.knowledge ? normalizeKnowledgePoints(q.knowledgePoints) : [];
     a.innerHTML = `${kps.length ? `<div style="margin-bottom:4px;color:#2f6a50;font-size:${Math.max(9, ansFs - 1)}px"><b>知识点：</b>${kps.map(escapeText).join('、')}</div>` : ''}<div><b>答案：</b>${renderMathHtml(q.answer)}</div><div style="margin-top:4px"><b>解析：</b>${renderMathHtml(q.explanation)}</div>`;
     // 解析图只在含答案的分支里渲染：学生版（withAnswer=false）绝不出现
-    const ex = q.explanationFigure;
-    if (ex) {
+    const exList = explanationFiguresOf(q);
+    for (const entry of exList) {
+      const ex = entry.figure;
       const exUrl = o.figures?.get(ex.assetId);
       const holder = document.createElement('div');
       holder.style.cssText = 'margin-top:6px;';
+      if (entry.label) {
+        const cap = document.createElement('div');
+        cap.style.cssText = `margin-bottom:2px;color:#5b6270;font-size:${Math.max(9, ansFs - 2)}px;`;
+        cap.textContent = entry.label;
+        holder.append(cap);
+      }
       if (exUrl) {
         const s = normalizeFigureScale(ex.scale);
         const h = Math.round((o.explanationFigureMaxH ?? 260) * s);

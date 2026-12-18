@@ -17,10 +17,10 @@ import { sourceKeyOf, sourceLetters } from '../cards/provenance';
 import { answerMode, type ViewEnv } from '../ui/display';
 import { usePeek } from '../ui/usePeek';
 import { askChoice, askConfirm } from '../ui/ChoiceDialog';
-import { ExplanationFigureView, QuestionFigureView } from '../figures/QuestionFigureView';
+import { ExplanationFigureView, ExplanationFiguresView, QuestionFigureView } from '../figures/QuestionFigureView';
 import { FigureAttach } from '../figures/FigureAttach';
 import { FigureSizeControl } from '../figures/FigureSizeControl';
-import { figureState } from '../figures/model';
+import { explanationFiguresOf, figureState } from '../figures/model';
 import { setCardQuestion } from '../cards/cardOps';
 import { locateCard } from '../cards/locate';
 import { ancestors, buildIndex, depthOf } from '../cards/tree';
@@ -141,7 +141,7 @@ export function QuestionInspector({ entry, env, aiReady, notify, examAllowed }: 
   const save = () => {
     if (!draft || !dirty) return;
     if (d) editDraft(d.key, draft);
-    else if (card) setCardQuestion(card.id, { ...draft, figure: card.question.figure, explanationFigure: card.question.explanationFigure }, '编辑');
+    else if (card) setCardQuestion(card.id, { ...draft, figure: card.question.figure, explanationFigure: card.question.explanationFigure, explanationFigures: card.question.explanationFigures }, '编辑');
     else if (item) editItemQuestion(item.id, draft);
     setDraft(null);
     notify(item ? '已保存（只改本卷；本题回到待审核）' : '已保存');
@@ -307,7 +307,7 @@ export function QuestionInspector({ entry, env, aiReady, notify, examAllowed }: 
                   <div className="q-expl">
                     <span className="q-k">解析</span>
                     <MathText text={q.explanation} />
-                    <ExplanationFigureView fig={q.explanationFigure} maxH={180} stemSpec={q.figure?.image?.ai?.spec} clickToZoom />
+                    <ExplanationFiguresView q={q} maxH={180} clickToZoom />
                   </div>
                 </div>
               ) : (
@@ -393,31 +393,37 @@ export function QuestionInspector({ entry, env, aiReady, notify, examAllowed }: 
                   }
                 />
               )}
-              {q.explanationFigure && (
-                <>
-                  <h4>解析图（仅教师版）</h4>
-                  <ExplanationFigureView fig={q.explanationFigure} maxH={200} stemSpec={q.figure?.image?.ai?.spec} clickToZoom />
+              {explanationFiguresOf(q).map((it) => (
+                <div key={it.key} className="insp-expl-fig">
+                  <h4>{it.label ? `${it.label}解析图（仅教师版）` : '解析图（仅教师版）'}</h4>
+                  <ExplanationFigureView fig={it.figure} maxH={200} stemSpec={q.figure?.image?.ai?.spec} clickToZoom />
                   {item && (
                     <FigureSizeControl
-                      value={q.explanationFigure.scale}
+                      value={it.figure.scale}
                       label="解析图尺寸"
                       onChange={(scale) =>
-                        updateItem(item.id, (x) =>
-                          x.question.explanationFigure
-                            ? {
-                                ...x,
-                                question: {
-                                  ...x.question,
-                                  explanationFigure: { ...x.question.explanationFigure, scale: scale === 1 ? undefined : scale },
-                                },
-                              }
-                            : x,
-                        )
+                        updateItem(item.id, (x) => {
+                          const next = scale === 1 ? undefined : scale;
+                          if (it.key === 'whole') {
+                            if (!x.question.explanationFigure) return x;
+                            return { ...x, question: { ...x.question, explanationFigure: { ...x.question.explanationFigure, scale: next } } };
+                          }
+                          if (!x.question.explanationFigures) return x;
+                          return {
+                            ...x,
+                            question: {
+                              ...x.question,
+                              explanationFigures: x.question.explanationFigures.map((e) =>
+                                e.key === it.key ? { ...e, figure: { ...e.figure, scale: next } } : e,
+                              ),
+                            },
+                          };
+                        })
                       }
                     />
                   )}
-                </>
-              )}
+                </div>
+              ))}
               <p className="muted small">
                 {d
                   ? '草稿保留为题卡后才能挂图（AI 生图、从选区截取、白板插图、复用父题题图）。AI 不会自动配图，也不会自动沿用原题图。'

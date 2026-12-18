@@ -6,7 +6,7 @@ import { store } from '../board/store';
 import { live } from '../board/live';
 import { screenToWorld } from '../board/camera';
 import { TUTORIAL_BANNER } from '../tutorial/script';
-import { ExplanationFigureView, QuestionFigureView } from '../figures/QuestionFigureView';
+import { ExplanationFiguresView, QuestionFigureView } from '../figures/QuestionFigureView';
 import { figureState } from '../figures/model';
 import { FIGURE_CARD_MAX_H } from './cardOps';
 import { answerMode, canRevealToClass, cardControls, type ViewEnv } from '../ui/display';
@@ -212,7 +212,7 @@ export const QuestionCardView = memo(function QuestionCardView({
       <div>
         <span className="q-k">解析</span>
         <MathText text={q.explanation} />
-        <ExplanationFigureView fig={q.explanationFigure} stemSpec={q.figure?.image?.ai?.spec} />
+        <ExplanationFiguresView q={q} />
       </div>
     </div>
   );

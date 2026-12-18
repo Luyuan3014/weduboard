@@ -18,6 +18,7 @@ import { FigureSizeControl } from './FigureSizeControl';
 import { createFigureAsset, reuseFigureRef } from './figureAssets';
 import { AiFigurePanel } from './ai/AiFigurePanel';
 import { recheckIssues } from './ai/aiFigure';
+import { splitQuestionParts, type QuestionPart } from './ai/dsl';
 import { decideReuse, figureNoteText, figureState, needsReuseCheck, REUSE_OPTIONS, type ReuseLevel } from './model';
 
 type Target = 'stem' | 'explanation';
@@ -31,7 +32,7 @@ type Mode =
   | { step: 'pick-image'; target: Target }
   | { step: 'crop'; target: Target; origin: FigureRef['origin']; originRef?: string; source: HTMLCanvasElement; requireCrop: boolean; title: string; hint: string }
   | { step: 'reuse'; target: Target; pending: Pending }
-  | { step: 'ai'; target: Target };
+  | { step: 'ai'; target: Target; part?: QuestionPart };
 
 interface Props {
   card: QuestionCard;
@@ -109,7 +110,7 @@ export function FigureAttach({ card, blockedReason, notify, aiReady = { ok: fals
     setCardQuestion(c.id, fn(c.question), '配图');
   };
   /** 仅调整图片显示比例：实时生效，不刷屏版本历史。 */
-  const setFigureScale = (target: Target, scale: number) => {
+  const setFigureScale = (target: Target, scale: number, partKey?: string) => {
     const next = scale === 1 ? undefined : scale;
     store.updateCard(card.id, (c) => {
       if (target === 'stem') {
@@ -119,6 +120,19 @@ export function FigureAttach({ card, blockedReason, notify, aiReady = { ok: fals
           question: {
             ...c.question,
             figure: { ...c.question.figure, image: { ...c.question.figure.image, scale: next } },
+          },
+          updatedAt: Date.now(),
+        };
+      }
+      if (partKey) {
+        if (!c.question.explanationFigures?.some((e) => e.key === partKey)) return c;
+        return {
+          ...c,
+          question: {
+            ...c.question,
+            explanationFigures: c.question.explanationFigures.map((e) =>
+              e.key === partKey ? { ...e, figure: { ...e.figure, scale: next } } : e,
+            ),
           },
           updatedAt: Date.now(),
         };
@@ -134,8 +148,16 @@ export function FigureAttach({ card, blockedReason, notify, aiReady = { ok: fals
       };
     });
   };
-  const attach = (target: Target, ref: FigureRef) =>
-    writeQuestion((cq) => (target === 'stem' ? { ...cq, figure: { ...cq.figure, required: true, image: ref } } : { ...cq, explanationFigure: ref }));
+  const attach = (target: Target, ref: FigureRef, part?: QuestionPart) =>
+    writeQuestion((cq) => {
+      if (target === 'stem') return { ...cq, figure: { ...cq.figure, required: true, image: ref } };
+      if (!part) return { ...cq, explanationFigure: ref };
+      const rest = (cq.explanationFigures ?? []).filter((e) => e.key !== part.key);
+      const next = [...rest, { key: part.key, label: part.label, figure: ref }].sort((a, b) =>
+        a.key.localeCompare(b.key, undefined, { numeric: true }),
+      );
+      return { ...cq, explanationFigures: next };
+    });
 
   const startSelectionCrop = async (target: Target, ids: string[], origin: 'source-selection' | 'board-selection') => {
     const els = store.getElements(ids);
@@ -269,20 +291,21 @@ export function FigureAttach({ card, blockedReason, notify, aiReady = { ok: fals
   if (mode?.step === 'ai')
     return (
       <AiFigurePanel
-        key={card.id + mode.target + (mode.target === 'explanation' ? q.figure?.image?.assetId ?? '' : '')}
+        key={card.id + mode.target + (mode.target === 'explanation' ? q.figure?.image?.assetId ?? '' : '') + (mode.part?.key ?? '')}
         card={card}
         parentFigures={parentFigureChoices(card, cards)}
         target={mode.target}
+        part={mode.part}
         aiReady={aiReady}
         notify={notify}
         onCancel={() => setMode(null)}
-        onAttach={(target, ref) => {
+        onAttach={(target, ref, part) => {
           const latest = store.getCard(card.id);
           if (!latest) return;
           if (target === 'explanation' && latest.question.figure?.image?.assetId !== q.figure?.image?.assetId)
             return notify('题图已变更，请在新题图上重新生成解析。', 'error');
-          attach(target, ref);
-          notify(target === 'stem' ? '已挂 AI 题图（学生版与教师版都会显示）' : '已挂 AI 解析图（只在教师版与题卡答案区显示）');
+          attach(target, ref, part);
+          notify(target === 'stem' ? '已挂 AI 题图（学生版与教师版都会显示）' : part ? `已挂${part.label}解析图（只在教师版与题卡答案区显示）` : '已挂 AI 解析图（只在教师版与题卡答案区显示）');
           setMode(null);
         }}
       />
@@ -354,6 +377,11 @@ export function FigureAttach({ card, blockedReason, notify, aiReady = { ok: fals
   }
 
   const ex = q.explanationFigure;
+  const parts = splitQuestionParts(q.stem);
+  const partEntries = q.explanationFigures ?? [];
+  const openPartAi = (part: QuestionPart) => setMode({ step: 'ai', target: 'explanation', part });
+  const removePartFigure = (key: string) =>
+    writeQuestion((cq) => ({ ...cq, explanationFigures: (cq.explanationFigures ?? []).filter((e) => e.key !== key) }));
   return (
     <div className="fig-attach">
       <div className="sec-head">
@@ -394,11 +422,41 @@ export function FigureAttach({ card, blockedReason, notify, aiReady = { ok: fals
       {sourceButtons('stem')}
 
       <details className="fig-expl">
-        <summary>解析图（仅教师版）{ex ? ' · 已挂' : ''}</summary>
+        <summary>解析图（仅教师版）{ex || partEntries.length ? ' · 已挂' : ''}</summary>
         <p className="muted small">解析中用到的辅助线等画在这里，只出现在教师版 PDF 与题卡答案区，学生版绝不包含。</p>
+        {parts.length >= 2 && (
+          <div className="fig-parts">
+            <div className="fig-parts-head">
+              <b>按小问分别生成</b>
+              <span className="muted small">检测到 {parts.length} 个小问；分开画不会把各问的辅助线挤在一张图里。</span>
+            </div>
+            {parts.map((p) => {
+              const entry = partEntries.find((e) => e.key === p.key);
+              return (
+                <div key={p.key} className="fig-part-row">
+                  <div className="fig-part-info">
+                    <b>{p.label}</b>
+                    <span className="muted small">{p.text.slice(0, 48)}{p.text.length > 48 ? '…' : ''}</span>
+                  </div>
+                  {entry && (
+                    <div className="fig-current">
+                      <FigureImage assetId={entry.figure.assetId} width={entry.figure.width} height={entry.figure.height} maxH={140} scale={entry.figure.scale} label={`${p.label}解析图`} ai={entry.figure.ai} stemSpec={q.figure?.image?.ai?.spec} clickToZoom />
+                      <FigureSizeControl value={entry.figure.scale} disabled={!!block} label={`${p.label}解析图尺寸`} onChange={(scale) => setFigureScale('explanation', scale, p.key)} />
+                      <AiFigureNote fig={entry.figure} q={q} target="explanation" />
+                      <button className="link-btn danger" disabled={!!block} onClick={() => removePartFigure(p.key)}>移除{p.label}解析图</button>
+                    </div>
+                  )}
+                  <button className="btn-plain btn-sm" disabled={!!block || !!demoBlock} onClick={() => openPartAi(p)}>
+                    {entry ? `重新生成${p.label}解析图…` : `生成${p.label}解析图…`}
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        )}
         {ex && (
           <div className="fig-current">
-            <FigureImage assetId={ex.assetId} width={ex.width} height={ex.height} maxH={160} scale={ex.scale} label="解析图" ai={ex.ai} stemSpec={q.figure?.image?.ai?.spec} clickToZoom />
+            <FigureImage assetId={ex.assetId} width={ex.width} height={ex.height} maxH={160} scale={ex.scale} label={parts.length >= 2 ? '整题解析图' : '解析图'} ai={ex.ai} stemSpec={q.figure?.image?.ai?.spec} clickToZoom />
             <FigureSizeControl
               value={ex.scale}
               disabled={!!block}
@@ -411,6 +469,7 @@ export function FigureAttach({ card, blockedReason, notify, aiReady = { ok: fals
             </button>
           </div>
         )}
+        {parts.length >= 2 && <p className="muted small">{ex ? '整题解析图（可选）' : '也可以生成一张整题解析图（可选）'}</p>}
         {sourceButtons('explanation')}
       </details>
     </div>

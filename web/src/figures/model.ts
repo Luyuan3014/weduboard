@@ -2,7 +2,7 @@
 // - 题图只以 assetId + 摘要引用，图片本体在 IndexedDB assets 库；题卡、版本历史、试卷 JSON 里不出现 base64
 // - 题图（学生版可见）与解析图（仅教师版）分开
 // - 需要配图但没有可靠题图 → 「待补图」；复用原题/父题图必须经老师确认（A/B），构造改变（C）不能复用
-import type { AiFigureMeta, FigureRef, Question, QuestionFigure } from '../ai/types';
+import type { AiFigureMeta, ExplanationFigureEntry, FigureRef, Question, QuestionFigure } from '../ai/types';
 import { parseFigureSpec } from './ai/dsl';
 
 export const ASSET_ID_RE = /^a_[\w-]{1,80}$/;
@@ -42,10 +42,11 @@ export function initialFigure(q: Pick<Question, 'stem' | 'needsFigure'>): Questi
 
 /** 把生成结果规范化为可落地的题目：needsFigure → figure.required，去掉模型可能夹带的图字段。 */
 export function landQuestion(q: Question): Question {
-  const { needsFigure: _n, figure: _f, explanationFigure: _e, ...rest } = q;
+  const { needsFigure: _n, figure: _f, explanationFigure: _e, explanationFigures: _es, ...rest } = q;
   void _n;
   void _f;
   void _e;
+  void _es;
   const fig = initialFigure(q);
   return fig ? { ...rest, figure: fig } : rest;
 }
@@ -137,6 +138,30 @@ export function sanitizeQuestionFigures<Q extends Question>(q: Q): Q {
   const ex = sanitizeFigureRef(q.explanationFigure);
   if (ex) out.explanationFigure = ex;
   else delete out.explanationFigure;
+  if (Array.isArray(q.explanationFigures)) {
+    const seen = new Set<string>();
+    const list: ExplanationFigureEntry[] = [];
+    for (const raw of q.explanationFigures) {
+      if (!raw || typeof raw !== 'object') continue;
+      const key = typeof raw.key === 'string' ? raw.key.trim().slice(0, 8) : '';
+      const label = typeof raw.label === 'string' ? raw.label.trim().slice(0, 20) : '';
+      const figure = sanitizeFigureRef((raw as { figure?: unknown }).figure);
+      if (!key || !label || !figure || seen.has(key)) continue;
+      seen.add(key);
+      list.push({ key, label, figure });
+      if (list.length >= 12) break;
+    }
+    if (list.length) out.explanationFigures = list;
+    else delete out.explanationFigures;
+  } else delete out.explanationFigures;
+  return out;
+}
+
+/** 解析图列表：旧版单张整题图 + 新版按小问图，顺序稳定。 */
+export function explanationFiguresOf(q: Pick<Question, 'explanationFigure' | 'explanationFigures'>): { key: string; label?: string; figure: FigureRef }[] {
+  const out: { key: string; label?: string; figure: FigureRef }[] = [];
+  if (q.explanationFigure) out.push({ key: 'whole', figure: q.explanationFigure });
+  for (const e of q.explanationFigures ?? []) out.push({ key: e.key, label: e.label, figure: e.figure });
   return out;
 }
 
@@ -149,6 +174,7 @@ export function questionAssetIds(q: unknown): string[] {
   if (typeof a === 'string' && a) out.push(a);
   const b = x.explanationFigure?.assetId;
   if (typeof b === 'string' && b) out.push(b);
+  if (Array.isArray(x.explanationFigures)) for (const e of x.explanationFigures) if (typeof e?.figure?.assetId === 'string' && e.figure.assetId) out.push(e.figure.assetId);
   return out;
 }
 
@@ -159,6 +185,7 @@ export function exportFigureIds(q: Question, kind: 'student' | 'teacher'): strin
   const out: string[] = [];
   if (q.figure?.image) out.push(q.figure.image.assetId);
   if (kind === 'teacher' && q.explanationFigure) out.push(q.explanationFigure.assetId);
+  if (kind === 'teacher' && q.explanationFigures) for (const e of q.explanationFigures) out.push(e.figure.assetId);
   return out;
 }
 
@@ -192,12 +219,18 @@ export function paperAssetIds(paper: unknown): string[] {
 export function figureHashPart(q: Question): unknown[] | null {
   const f = q.figure;
   const e = q.explanationFigure;
-  if (!f && !e) return null;
+  const es = q.explanationFigures ?? [];
+  if (!f && !e && !es.length) return null;
   const fScale = normalizeFigureScale(f?.image?.scale);
   const eScale = normalizeFigureScale(e?.scale);
+  const refHash = (ref: FigureRef) => {
+    const s = normalizeFigureScale(ref.scale);
+    return s !== 1 ? [ref.sha || ref.assetId, s] : ref.sha || ref.assetId;
+  };
   return [
     f ? (fScale !== 1 ? [!!f.required, f.image?.sha || f.image?.assetId || '', fScale] : [!!f.required, f.image?.sha || f.image?.assetId || '']) : null,
     e ? (eScale !== 1 ? [e.sha || e.assetId, eScale] : e.sha || e.assetId) : null,
+    ...es.map((x) => [x.key, refHash(x.figure)]),
   ];
 }
 

@@ -1,7 +1,7 @@
 // 前端 → 自家后端 /api。前端不持有任何模型密钥；只可能携带老师输入的体验码。
 import { store } from '../board/store';
 import type { ConfirmedUnderstanding, GenParams, HealthInfo, Question, Recognition, UsageInfo } from './types';
-import type { FigureSpec, FigureTiming } from '../figures/ai/dsl';
+import type { FigureSpec, FigureTiming, QuestionPart } from '../figures/ai/dsl';
 import type { ReasoningEffort } from '../harness/api';
 
 export class ApiFailure extends Error {
@@ -216,6 +216,7 @@ export interface FigureRequestInput {
   extendStem?: boolean;
   previousAnnotations?: Pick<FigureSpec, 'points' | 'items'>;
   parentSpec?: FigureSpec;
+  part?: QuestionPart;
   effort?: ReasoningEffort;
   referenceImage?: string;
   referenceKind?: 'parent';

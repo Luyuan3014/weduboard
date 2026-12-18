@@ -30,7 +30,7 @@ import {
   type FigureCandidate,
   type FigureTarget,
 } from './aiFigure';
-import { analyzeFigure, canExtendStem, figureAdditions, localFigure, type FigureSpec } from './dsl';
+import { analyzeFigure, canExtendStem, figureAdditions, localFigure, type FigureSpec, type QuestionPart } from './dsl';
 import { FigureSketch } from './FigureSketch';
 import { FigureDrawingAnim } from './FigureDrawingAnim';
 import { FigureTools } from './FigureTools';
@@ -79,9 +79,11 @@ interface Props {
   card: QuestionCard;
   parentFigures?: { ref: FigureRef; label: string }[];
   target: FigureTarget;
+  /** 多小问题：只生成这一问的解析图 */
+  part?: QuestionPart;
   /** AI 是否可用（来自健康检查）；不可用时只显示原因，不发请求 */
   aiReady: { ok: boolean; reason?: string; detail?: string; kind?: 'config' | 'net' | 'auth'; imageModel?: string | null };
-  onAttach: (target: FigureTarget, ref: FigureRef) => void;
+  onAttach: (target: FigureTarget, ref: FigureRef, part?: QuestionPart) => void;
   onCancel: () => void;
   notify: (m: string, k?: 'info' | 'error') => void;
 }
@@ -94,11 +96,11 @@ function renderSafely(spec: FigureSpec, stem?: StemLayer): HTMLCanvasElement | s
   }
 }
 
-export function AiFigurePanel({ card, parentFigures = [], target, aiReady, onAttach, onCancel, notify }: Props) {
+export function AiFigurePanel({ card, parentFigures = [], target, part, aiReady, onAttach, onCancel, notify }: Props) {
   const q = card.question;
-  const current = target === 'stem' ? q.figure?.image : q.explanationFigure;
+  const current = target === 'stem' ? q.figure?.image : part ? q.explanationFigures?.find((e) => e.key === part.key)?.figure : q.explanationFigure;
   const stem = target === 'explanation' ? q.figure?.image : undefined;
-  const [engine, setEngine] = useState<'spec' | 'image'>(() => (current?.ai?.engine === 'image' && !stem?.ai?.spec ? 'image' : 'spec'));
+  const [engine, setEngine] = useState<'spec' | 'image'>(() => (part ? 'spec' : current?.ai?.engine === 'image' && !stem?.ai?.spec ? 'image' : 'spec'));
   const [useStem, setUseStem] = useState(true);
   const stemBase = engine === 'spec' && useStem ? stem?.ai?.spec : undefined;
   useSyncExternalStore(subscribeAssets, assetsVersion);
@@ -127,7 +129,7 @@ export function AiFigurePanel({ card, parentFigures = [], target, aiReady, onAtt
   const chk = checkInstruction(instruction, target);
   const prevSpec = result?.engine === 'spec' ? result.spec : baseSpec;
   const imageModelName = aiReady.imageModel ?? null;
-  const local = engine === 'spec' && !parentId && sketch === undefined && !instruction.trim()
+  const local = engine === 'spec' && !part && !parentId && sketch === undefined && !instruction.trim()
     ? localFigure(buildFigureRequest(card, target, { requestId: '', instruction, stemBase }))
     : undefined;
   const canRunSpec = aiReady.ok || !!local;
@@ -142,7 +144,7 @@ export function AiFigurePanel({ card, parentFigures = [], target, aiReady, onAtt
   };
 
   const switchEngine = (next: 'spec' | 'image') => {
-    if (busy || next === engine) return;
+    if (busy || next === engine || (part && next === 'image')) return;
     setEngine(next);
     resetPreview();
   };
@@ -201,7 +203,7 @@ export function AiFigurePanel({ card, parentFigures = [], target, aiReady, onAtt
         });
       } else {
         const previous = mode === 'adjust' ? prevSpec : undefined;
-        const input = buildFigureRequest(card, target, { requestId: uid('fg'), instruction, previous, stemBase, effort: effort || undefined });
+        const input = buildFigureRequest(card, target, { requestId: uid('fg'), instruction, previous, stemBase, part, effort: effort || undefined });
         setProgress('正在提交绘图请求…');
         const res: FigureResponse = mode === 'fresh' && local ? local
           : await generateFigure({ ...input, referenceImage, referenceKind, parentSpec }, ac.signal, setProgress);
@@ -249,7 +251,7 @@ export function AiFigurePanel({ card, parentFigures = [], target, aiReady, onAtt
         ref.ai = makeAiMeta({ ...result, issues: check!.issues }, target, result.instruction, result.at, Date.now());
       }
       if (scale !== 1) ref.scale = scale;
-      onAttach(target, ref);
+      onAttach(target, ref, part);
     } catch (e) {
       notify(`挂图失败：${e instanceof Error ? e.message : String(e)}`, 'error');
     } finally {
@@ -259,7 +261,7 @@ export function AiFigurePanel({ card, parentFigures = [], target, aiReady, onAtt
 
   const strict = result?.engine === 'spec' ? result.issues.filter((i) => i.level === 'strict') : [];
   const info = result?.engine === 'spec' ? result.issues.filter((i) => i.level === 'info') : [];
-  const what = target === 'stem' ? '题图' : '解析图';
+  const what = target === 'stem' ? '题图' : part ? `${part.label}解析图` : '解析图';
   const editable = result?.engine === 'spec' ? result : !result && engine === 'spec' && baseSpec ? current?.ai : undefined;
 
   return (
@@ -282,9 +284,11 @@ export function AiFigurePanel({ card, parentFigures = [], target, aiReady, onAtt
           <button type="button" className={engine === 'spec' ? 'is-on' : ''} disabled={!!busy} onClick={() => switchEngine('spec')}>
             规则矢量图
           </button>
-          <button type="button" className={engine === 'image' ? 'is-on' : ''} disabled={!!busy} onClick={() => switchEngine('image')}>
-            生图模型
-          </button>
+          {!part && (
+            <button type="button" className={engine === 'image' ? 'is-on' : ''} disabled={!!busy} onClick={() => switchEngine('image')}>
+              生图模型
+            </button>
+          )}
         </SegGroup>
         {engine === 'image' && imageModelName && (
           <span className="fig-engine-pill" title={`当前生图模型：${imageModelName}`}>
@@ -319,7 +323,7 @@ export function AiFigurePanel({ card, parentFigures = [], target, aiReady, onAtt
         {engine === 'spec' ? (
           <>
             {local ? '本题可在本机直接构造，无需发送题目。' : '由对话模型生成绘图描述，本机按规则绘制，无需配置生图模型。'}
-            {target === 'stem' ? '题图只画题干条件，不画答案和辅助线。' : '解析图只进教师版和答案区，可画辅助线。'}
+            {target === 'stem' ? '题图只画题干条件，不画答案和辅助线。' : part ? `只生成${part.label}的解析标注，不会合并其他小问；解析图只进教师版和答案区。` : '解析图只进教师版和答案区，可画辅助线。'}
           </>
         ) : (
           <>
@@ -515,7 +519,7 @@ export function AiFigurePanel({ card, parentFigures = [], target, aiReady, onAtt
           ) : sketch !== undefined ? (
             engine === 'image' ? '参考草图生成' : '识别并精修草图'
           ) : stemBase ? (
-            local ? '在题图上生成解析（本机）' : '在题图上生成解析'
+            part ? `生成${part.label}解析` : local ? '在题图上生成解析（本机）' : '在题图上生成解析'
           ) : local ? (
             '本机绘制'
           ) : result ? (

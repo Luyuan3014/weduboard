@@ -210,6 +210,25 @@ const tri = {
   assert.ok(prompts.figureUserText({ ...body, target: 'explanation' }).includes('勾股定理'));
   assert.ok(!prompts.figureSystem('数学').includes('"type":"molecule"'));
   assert.ok(prompts.figureSystem('').includes('"type":"molecule"'));
+  // 多小问：拆分、按问切片、提示词只画指定小问；spec 与已有点 id 写死，避免模型返工
+  const multiStem = '如图，在正三棱柱 ABC-A1B1C1 中，AB=AA1=2，D 为棱 BC 的中点。\n（1）证明：AD⊥平面 BCC1B1；\n（2）求三棱锥 D-AB1C 的体积；\n（3）求该正三棱柱外接球的表面积。';
+  const parts = dsl.splitQuestionParts(multiStem);
+  assert.deepEqual(parts.map((p: { key: string }) => p.key), ['1', '2', '3']);
+  assert.equal(parts[0].label, '第（1）问');
+  assert.ok(parts[1].text.includes('体积'));
+  assert.equal(dsl.partText('（1）证明见解析；（2）√3/3；（3）28π/3', '2'), '√3/3');
+  assert.deepEqual(dsl.splitQuestionParts('求 x 的值，注意 (1) 不是小问'), []);
+  const partBody = schemas.figureRequestSchema.parse({
+    ...body, target: 'explanation', part: parts[0], instruction: '',
+    question: { ...body.question, stem: multiStem, answer: '（1）证明见解析；（2）√3/3；（3）28π/3', explanation: '（1）证明过程；（2）体积过程；（3）外接球过程' },
+  });
+  const partPrompt = prompts.figureUserText(partBody);
+  assert.ok(partPrompt.includes('focus_part') && partPrompt.includes('本次只画第（1）问'));
+  assert.ok(partPrompt.includes('不能只返回 summary'));
+  assert.ok(!partPrompt.includes('体积过程'), '只发送本小问的解析片段');
+  const partExtend = prompts.figureUserText({ ...partBody, extendStem: true, previous: tri });
+  assert.ok(partExtend.includes('A1、B1') && partExtend.includes('本次只画第（1）问'));
+  assert.ok(prompts.FIGURE_SYSTEM.includes('spec（不能省略）'));
   const choice = { ...body, question: { ...body.question, options: [{label:'A',text:'5'}] } };
   const choiceValidator = makeFigureValidator(choice);
   for (const item of [{type:'segment',from:'B',to:'A',label:'5'}, {type:'text',at:'C',text:'AB=5'}]) {
