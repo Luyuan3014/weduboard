@@ -3,7 +3,7 @@
 import type { FigureRequestInput, FigureResponse } from '../../ai/api';
 import type { AiFigureMeta, Question } from '../../ai/types';
 import type { QuestionCard } from '../../cards/types';
-import { analyzeFigure, type FigureIssue, type FigureSpec } from './dsl';
+import { analyzeFigure, figureAdditions, type FigureIssue, type FigureSpec } from './dsl';
 
 /** 调整要求长度上限（与后端 FIGURE_INSTRUCTION_MAX 一致） */
 export const FIGURE_INSTRUCTION_MAX = 200;
@@ -70,7 +70,7 @@ export function figureConditionsOf(card: QuestionCard): string {
 export function buildFigureRequest(
   card: QuestionCard,
   target: FigureTarget,
-  opts: { requestId: string; instruction: string; previous?: FigureSpec },
+  opts: { requestId: string; instruction: string; previous?: FigureSpec; stemBase?: FigureSpec },
 ): FigureRequestInput {
   const q = card.question;
   const p = card.gen?.params ?? card.source?.params;
@@ -89,7 +89,9 @@ export function buildFigureRequest(
     grade: (p?.grade ?? '').slice(0, 20),
     figureConditions: figureConditionsOf(card),
     instruction: normalizeInstruction(opts.instruction),
-    ...(opts.previous ? { previous: opts.previous } : {}),
+    ...(opts.stemBase && target === 'explanation'
+      ? { extendStem: true, previous: opts.stemBase, previousAnnotations: opts.previous && figureAdditions(opts.stemBase, opts.previous) }
+      : opts.previous ? { previous: opts.previous } : {}),
   };
 }
 

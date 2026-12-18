@@ -5,7 +5,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { identify } from '../auth.js';
 import { aiRouteTimeoutMs } from '../config.js';
 import { ApiError } from '../errors.js';
-import { analyzeFigure, localFigure, parseFigureSpec, type FigureSpec, type FigureTiming } from '../figure/index.js';
+import { analyzeFigure, canExtendStem, figureAdditions, localFigure, parseFigureSpec, type FigureSpec, type FigureTiming } from '../figure/index.js';
 import { cancelJob, createJob, findByKey, finish, type Job } from '../jobs.js';
 import { generateFigureWithImageModel } from '../imageGen.js';
 import { describeVisionCapability } from '../harness/modelRouter.js';
@@ -58,6 +58,8 @@ export function makeFigureValidator(body?: FigureRequest) {
     }
     const a = analyzeFigure(out.spec, { target: body?.target ?? 'explanation', givenText: body?.question.stem });
     if (a.errors.length) return a.errors.map(e => 'spec.' + e);
+    if (base && a.spec && !figureAdditions(base, a.spec))
+      return ['请只返回新增的辅助线、箭头、角或文字标注，不能重复原图元、重画装置或用填充遮挡题图。'];
     if (attempt === 0) return a.issues.filter(i => i.level === 'strict').map(i => '图与记号矛盾：' + i.message + '（请修正坐标或构造）');
     return [];
   };
@@ -94,6 +96,15 @@ async function runFigure(req: FastifyRequest, reply: FastifyReply, body: FigureR
   if (body.previous !== undefined) {
     const prev = parseFigureSpec(body.previous).spec;
     if (!prev) throw new ApiError('BAD_REQUEST', '上一版绘图描述无效，请直接重新生成。', 400);
+    if (!sketch && body.extendStem) {
+      if (!canExtendStem(prev)) throw new ApiError('BAD_REQUEST', '数轴和统计图暂不支持在原图上添加解析标注。', 400);
+      if (body.previousAnnotations !== undefined) {
+        const last = parseFigureSpec(extendFigure(prev, body.previousAnnotations)).spec;
+        const additions = last && figureAdditions(prev, last);
+        if (!additions) throw new ApiError('BAD_REQUEST', '原解析标注与题图不匹配，请重新生成。', 400);
+        body.previousAnnotations = additions;
+      }
+    }
     body.previous = prev;
   }
   const reference = sketch ? body.image : body.referenceImage;
@@ -182,6 +193,8 @@ export function registerFigure(app: FastifyInstance) {
       throw new ApiError('BAD_REQUEST', '未收到父图，请重新选择。', 400);
     if (body.extendStem && (body.target !== 'explanation' || !body.previous || body.referenceImage || body.parentSpec))
       throw new ApiError('BAD_REQUEST', '只能在同题的规则题图上补充解析。', 400);
+    if (!body.extendStem && body.previousAnnotations !== undefined)
+      throw new ApiError('BAD_REQUEST', '调整解析标注需要本题的规则题图。', 400);
     return runFigure(req, reply, body, identity);
   });
 

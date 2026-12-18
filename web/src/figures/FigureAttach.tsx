@@ -269,7 +269,7 @@ export function FigureAttach({ card, blockedReason, notify, aiReady = { ok: fals
   if (mode?.step === 'ai')
     return (
       <AiFigurePanel
-        key={card.id + mode.target}
+        key={card.id + mode.target + (mode.target === 'explanation' ? q.figure?.image?.assetId ?? '' : '')}
         card={card}
         parentFigures={parentFigureChoices(card, cards)}
         target={mode.target}
@@ -277,7 +277,10 @@ export function FigureAttach({ card, blockedReason, notify, aiReady = { ok: fals
         notify={notify}
         onCancel={() => setMode(null)}
         onAttach={(target, ref) => {
-          if (!store.getCard(card.id)) return;
+          const latest = store.getCard(card.id);
+          if (!latest) return;
+          if (target === 'explanation' && latest.question.figure?.image?.assetId !== q.figure?.image?.assetId)
+            return notify('题图已变更，请在新题图上重新生成解析。', 'error');
           attach(target, ref);
           notify(target === 'stem' ? '已挂 AI 题图（学生版与教师版都会显示）' : '已挂 AI 解析图（只在教师版与题卡答案区显示）');
           setMode(null);

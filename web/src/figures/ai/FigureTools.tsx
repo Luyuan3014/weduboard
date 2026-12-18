@@ -1,14 +1,15 @@
 import { useState } from 'react';
 import { downloadBlob, stamp } from '../../export/download';
 import { analyzeFigure, DIRS, LINE_STYLES, type CheckContext, type FigureIssue, type FigureSpec } from './dsl';
-import { renderFigureCanvas } from './render';
+import { renderFigureCanvas, type StemLayer } from './render';
 import { renderFigureSvg } from './svg';
 
 const positions = { auto: '自动', N: '上', NE: '右上', E: '右', SE: '右下', S: '下', SW: '左下', W: '左', NW: '左上' };
 const strokes = { solid: '实线', dashed: '虚线', dotted: '点线' };
 
-export function FigureTools({ spec, context, disabled, existing, onChange }: {
+export function FigureTools({ spec, stem, context, disabled, existing, onChange }: {
   spec: FigureSpec;
+  stem?: StemLayer;
   context: CheckContext;
   disabled: boolean;
   existing?: boolean;
@@ -17,8 +18,8 @@ export function FigureTools({ spec, context, disabled, existing, onChange }: {
   const [selection, setSelection] = useState('');
   const [error, setError] = useState('');
   const choices = [
-    ...spec.points.flatMap((p, i) => p.label === '' ? [] : [{ key: 'p' + i, title: '点名 ' + (p.label || p.id) }]),
-    ...spec.items.flatMap((s, i) => s.type === 'segment' ? [{ key: 's' + i, title: '线段 ' + s.from + s.to }] : []),
+    ...spec.points.flatMap((p, i) => p.label === '' || i < (stem?.spec.points.length ?? 0) ? [] : [{ key: 'p' + i, title: '点名 ' + (p.label || p.id) }]),
+    ...spec.items.flatMap((s, i) => s.type === 'segment' && i >= (stem?.spec.items.length ?? 0) ? [{ key: 's' + i, title: '线段 ' + s.from + s.to }] : []),
   ];
   const key = choices.find(c => c.key === selection)?.key ?? choices[0]?.key;
   const index = Number(key?.slice(1));
@@ -31,10 +32,10 @@ export function FigureTools({ spec, context, disabled, existing, onChange }: {
       const a = analyzeFigure(next, context);
       if (!a.spec || a.errors.length) return setError(a.errors.join('；'));
       if (download) {
-        const svg = renderFigureSvg(a.spec);
+        const svg = renderFigureSvg(a.spec, undefined, stem?.spec);
         const name = context.target === 'stem' ? '题图' : '解析图';
         downloadBlob(new Blob([svg], { type: 'image/svg+xml;charset=utf-8' }), name + '-' + stamp() + '.svg');
-      } else onChange(a.spec, renderFigureCanvas(a.spec), a.issues);
+      } else onChange(a.spec, renderFigureCanvas(a.spec, undefined, stem), a.issues);
     } catch (e) {
       setError(e instanceof Error ? e.message : '绘图失败');
     }

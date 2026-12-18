@@ -213,6 +213,7 @@ async function readEvents<T>(body: ReadableStream<Uint8Array>, onEvent: (e: T) =
 
 export interface FigureRequestInput {
   extendStem?: boolean;
+  previousAnnotations?: Pick<FigureSpec, 'points' | 'items'>;
   parentSpec?: FigureSpec;
   referenceImage?: string;
   referenceKind?: 'parent';

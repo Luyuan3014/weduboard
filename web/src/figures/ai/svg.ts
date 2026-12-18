@@ -1,6 +1,6 @@
 // 复用 drawFigure 的排版和图元路径。SVG 只接受固定的绘制操作，文字仅作 XML 文本。
 import { analyzeFigure, type FigureSpec } from './dsl';
-import { drawFigure, type Ctx } from './render';
+import { drawFigure, drawFigureAnnotations, type Ctx } from './render';
 
 const escapeXml = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 function n(v: number) {
@@ -8,7 +8,7 @@ function n(v: number) {
   return Number(v.toFixed(3));
 }
 
-export function renderFigureSvg(spec: FigureSpec, measure: Pick<Ctx, 'measureText' | 'font'> | null = document.createElement('canvas').getContext('2d')) {
+export function renderFigureSvg(spec: FigureSpec, measure: Pick<Ctx, 'measureText' | 'font'> | null = document.createElement('canvas').getContext('2d'), stem?: FigureSpec) {
   if (!measure) throw new Error('浏览器无法测量文字');
   const a = analyzeFigure(spec, { target: 'explanation' });
   if (!a.spec || a.errors.length) throw new Error(a.errors.join('；'));
@@ -73,6 +73,7 @@ export function renderFigureSvg(spec: FigureSpec, measure: Pick<Ctx, 'measureTex
       parts.push(`<text x="${n(x)}" y="${n(y)}" fill="${ctx.fillStyle}" style="font: ${escapeXml(ctx.font)}" dominant-baseline="central" xml:space="preserve">${escapeXml(text)}</text>`);
     },
   };
-  const { width, height } = drawFigure(ctx, a.spec);
+  const { width, height } = drawFigure(ctx, stem ?? a.spec);
+  if (stem) drawFigureAnnotations(ctx, stem, a.spec);
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}"><defs>${defs.join('')}</defs>${parts.join('')}</svg>`;
 }

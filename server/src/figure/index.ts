@@ -34,6 +34,24 @@ export function analyzeFigure(raw: unknown, ctx: CheckContext): FigureAnalysis {
   return { spec: p.spec, resolved, errors, issues: checkFigure(p.spec, resolved, ctx) };
 }
 
+export function canExtendStem(spec: FigureSpec) {
+  return spec.kind !== 'chart' && spec.kind !== 'numberline';
+}
+
+export const ANNOTATION_ITEMS = ['segment', 'line', 'ray', 'polyline', 'polygon', 'circle', 'arc', 'angle', 'function', 'text', 'force'];
+
+/** 两份描述均已由 parseFigureSpec 规范化。只接受完整保留原图的增补，防止旧解析套到新题图上。 */
+export function figureAdditions(base: FigureSpec, spec: FigureSpec) {
+  const n = base.points.length, m = base.items.length;
+  const original = { ...spec, points: spec.points.slice(0, n), items: spec.items.slice(0, m) };
+  if (!canExtendStem(base) || JSON.stringify(original) !== JSON.stringify(base)) return;
+  const items = spec.items.slice(m);
+  const existing = new Set(base.items.map(it => JSON.stringify(it)));
+  if (!items.length || items.some(it => !ANNOTATION_ITEMS.includes(it.type)
+    || ('fill' in it && it.fill && it.fill !== 'none') || existing.has(JSON.stringify(it)))) return;
+  return { points: spec.points.slice(n), items };
+}
+
 export function localFigure(req: {
   target: CheckContext['target']; question: { stem: string; answer?: string; explanation?: string };
   subject: string; instruction: string; figureConditions: string;

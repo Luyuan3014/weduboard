@@ -2,11 +2,12 @@
 // 1. 规则矢量图（默认）：模型输出结构化绘图描述（JSON），本机校验并精确渲染（适合几何、函数、坐标、电路）；
 // 2. 生图模型：调用已配置的专用图像生成模型直出高清插画（适合实验装置、实物情境、立体场景与多学科配图）。
 // 两种方式都经老师预览、调尺寸、勾选核对后，统一存为本机 PNG 资源挂到题卡上。
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { ApiFailure, friendlyHint, generateFigure, generateImageFigure, type FigureResponse, type ImageFigureAspect } from '../../ai/api';
 import { showModelError } from '../../ui/ModelErrorDialog';
 import type { FigureRef } from '../../ai/types';
 import type { QuestionCard } from '../../cards/types';
+import { assetsVersion, getImageSource, subscribeAssets } from '../../images/assets';
 import { uid } from '../../lib/id';
 import { SegGroup } from '../../ui/Segmented';
 import { ui } from '../../ui/uiStore';
@@ -25,11 +26,11 @@ import {
   type FigureCandidate,
   type FigureTarget,
 } from './aiFigure';
-import { analyzeFigure, localFigure, type FigureSpec } from './dsl';
+import { analyzeFigure, canExtendStem, figureAdditions, localFigure, type FigureSpec } from './dsl';
 import { FigureSketch } from './FigureSketch';
 import { FigureDrawingAnim } from './FigureDrawingAnim';
 import { FigureTools } from './FigureTools';
-import { renderFigureCanvas } from './render';
+import { renderFigureCanvas, type StemLayer } from './render';
 
 type SpecOk = Extract<FigureCandidate, { ok: true }> & {
   engine: 'spec';
@@ -62,9 +63,9 @@ interface Props {
   notify: (m: string, k?: 'info' | 'error') => void;
 }
 
-function renderSafely(spec: FigureSpec): HTMLCanvasElement | string {
+function renderSafely(spec: FigureSpec, stem?: StemLayer): HTMLCanvasElement | string {
   try {
-    return renderFigureCanvas(spec);
+    return renderFigureCanvas(spec, undefined, stem);
   } catch (e) {
     return `渲染失败：${e instanceof Error ? e.message : String(e)}`;
   }
@@ -73,26 +74,28 @@ function renderSafely(spec: FigureSpec): HTMLCanvasElement | string {
 export function AiFigurePanel({ card, parentFigures = [], target, aiReady, onAttach, onCancel, notify }: Props) {
   const q = card.question;
   const current = target === 'stem' ? q.figure?.image : q.explanationFigure;
-  const stemAi = q.figure?.image?.ai;
-  // 调整的起点：本目标已有规则 AI 图（含复用的父题 AI 图）；解析图可以从题图的绘图描述出发
-  const baseSpec: FigureSpec | undefined = current?.ai?.spec ?? (target === 'explanation' ? stemAi?.spec : undefined);
-  const baseLabel = current?.ai?.spec ? '当前的 AI 图' : baseSpec ? '题图的绘图描述' : '';
-
-  const [engine, setEngine] = useState<'spec' | 'image'>(() => (current?.ai?.engine === 'image' ? 'image' : 'spec'));
-  const [sketch, setSketch] = useState<string>();
-  const [parentId, setParentId] = useState<string>();
+  const stem = target === 'explanation' ? q.figure?.image : undefined;
+  const [engine, setEngine] = useState<'spec' | 'image'>(() => (current?.ai?.engine === 'image' && !stem?.ai?.spec ? 'image' : 'spec'));
+  const [useStem, setUseStem] = useState(true);
+  const stemBase = engine === 'spec' && useStem ? stem?.ai?.spec : undefined;
+  useSyncExternalStore(subscribeAssets, assetsVersion);
+  const source = stemBase && stem ? getImageSource(stem.assetId).source : undefined;
+  const layer = stemBase && source ? { spec: stemBase, image: source } : undefined;
+  const existing = current?.ai?.spec;
+  const baseSpec = stemBase && existing && !figureAdditions(stemBase, existing) ? undefined : existing;
+  const [sketchData, setSketch] = useState<string>();
+  const [selectedParent, setParentId] = useState<string>();
+  const sketch = stemBase ? undefined : sketchData;
+  const parentId = stemBase ? undefined : selectedParent;
   const parent = parentFigures.find(c => c.ref.assetId === parentId);
   const parentSpec = engine === 'spec' ? parent?.ref.ai?.spec : undefined;
   const [aspect, setAspect] = useState<ImageFigureAspect>('4:3');
   const [instruction, setInstruction] = useState('');
-  const [useStem, setUseStem] = useState(true);
-  const stemBase = engine === 'spec' && target === 'explanation' && !parentId && sketch === undefined
-    && stemAi?.spec && ['geometry', 'solid', 'coordinate', 'diagram'].includes(stemAi.spec.kind) ? stemAi.spec : undefined;
   const [progress, setProgress] = useState('');
   const [busy, setBusy] = useState<null | 'gen' | 'save'>(null);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<Ok | null>(null);
-  const [scale, setScale] = useState(() => normalizeFigureScale(current?.scale));
+  const [scale, setScale] = useState(() => normalizeFigureScale(current?.scale ?? (stemBase ? stem?.scale : undefined)));
   const [checked, setChecked] = useState(false);
   const abort = useRef<AbortController | null>(null);
   useEffect(() => () => abort.current?.abort(), []);
@@ -101,16 +104,23 @@ export function AiFigurePanel({ card, parentFigures = [], target, aiReady, onAtt
   const prevSpec = result?.engine === 'spec' ? result.spec : baseSpec;
   const imageModelName = aiReady.imageModel ?? null;
   const local = engine === 'spec' && !parentId && sketch === undefined && !instruction.trim()
-    ? localFigure({ ...buildFigureRequest(card, target, { requestId: '', instruction, previous: useStem ? stemBase : undefined }), extendStem: useStem && !!stemBase })
+    ? localFigure(buildFigureRequest(card, target, { requestId: '', instruction, stemBase }))
     : undefined;
   const canRunSpec = aiReady.ok || !!local;
   const canRunImage = Boolean(imageModelName) && aiReady.kind !== 'net' && aiReady.kind !== 'auth';
-  const canRun = (parentId ? !!parent : sketch !== '') && (engine === 'image' ? canRunImage : canRunSpec);
+  const canRun = (!stemBase || (!!layer && canExtendStem(stemBase))) &&
+    (parentId ? !!parent : sketch !== '') && (engine === 'image' ? canRunImage : canRunSpec);
+
+  const resetPreview = () => {
+    setResult(null);
+    setChecked(false);
+    setError(null);
+  };
 
   const switchEngine = (next: 'spec' | 'image') => {
     if (busy || next === engine) return;
     setEngine(next);
-    setError(null);
+    resetPreview();
   };
 
   const run = async (mode: 'fresh' | 'adjust') => {
@@ -166,12 +176,11 @@ export function AiFigurePanel({ card, parentFigures = [], target, aiReady, onAtt
           at: Date.now(),
         });
       } else {
-        const extendStem = mode === 'fresh' && useStem && !!stemBase;
-        const previous = mode === 'adjust' ? prevSpec : extendStem ? stemBase : undefined;
-        const input = buildFigureRequest(card, target, { requestId: uid('fg'), instruction, previous });
+        const previous = mode === 'adjust' ? prevSpec : undefined;
+        const input = buildFigureRequest(card, target, { requestId: uid('fg'), instruction, previous, stemBase });
         setProgress('正在提交绘图请求…');
         const res: FigureResponse = mode === 'fresh' && local ? local
-          : await generateFigure({ ...input, extendStem, referenceImage, referenceKind, parentSpec }, ac.signal, setProgress);
+          : await generateFigure({ ...input, referenceImage, referenceKind, parentSpec }, ac.signal, setProgress);
         if (ac.signal.aborted) return;
         setProgress('正在本机校验并绘制…');
         const started = performance.now();
@@ -180,7 +189,7 @@ export function AiFigurePanel({ card, parentFigures = [], target, aiReady, onAtt
           setError(c.message);
           return;
         }
-        const canvas = renderSafely(c.spec);
+        const canvas = renderSafely(c.spec, layer);
         if (typeof canvas === 'string') {
           setError(canvas);
           return;
@@ -227,7 +236,7 @@ export function AiFigurePanel({ card, parentFigures = [], target, aiReady, onAtt
   const strict = result?.engine === 'spec' ? result.issues.filter((i) => i.level === 'strict') : [];
   const info = result?.engine === 'spec' ? result.issues.filter((i) => i.level === 'info') : [];
   const what = target === 'stem' ? '题图' : '解析图';
-  const editable = result?.engine === 'spec' ? result : !result && engine === 'spec' ? current?.ai : undefined;
+  const editable = result?.engine === 'spec' ? result : !result && engine === 'spec' && baseSpec ? current?.ai : undefined;
 
   return (
     <div className="fig-ai">
@@ -315,7 +324,29 @@ export function AiFigurePanel({ card, parentFigures = [], target, aiReady, onAtt
         </div>
       )}
 
-      {(parentFigures.length > 0 || parentId) && (
+      {engine === 'spec' && stem && !stem.ai?.spec && (
+        <p className="notice warn small">当前题图没有可复用的矢量绘图描述。重新绘制的解析图可能与题图不同。</p>
+      )}
+      {engine === 'spec' && stem?.ai?.spec && (
+        <div className="figure-sketch">
+          <label>
+            <input type="checkbox" checked={useStem} disabled={!!busy} onChange={e => {
+              setUseStem(e.target.checked);
+              resetPreview();
+            }} />
+            锁定本题题图，只添加解析标注
+          </label>
+          {stemBase ? <>
+            <FigureImage assetId={stem.assetId} width={stem.width} height={stem.height} maxH={150} label="本题题图" />
+            {canExtendStem(stemBase) ? (
+              <p className="muted small">保留原图的位置、比例和标注，只在副本上加辅助线、箭头或文字。请核对新增标注。</p>
+            ) : (
+              <p className="notice warn small">数轴和统计图暂不支持原图标注。取消锁定后可以另画解析图。</p>
+            )}
+          </> : <p className="notice warn small">已取消锁定，重新绘制的解析图可能与题图不同。</p>}
+        </div>
+      )}
+      {!stemBase && (parentFigures.length > 0 || parentId) && (
         <div className="figure-sketch">
           <label>
             <input type="checkbox" checked={!!parentId} disabled={!!busy} onChange={e => {
@@ -337,16 +368,9 @@ export function AiFigurePanel({ card, parentFigures = [], target, aiReady, onAtt
           </> : <p className="notice warn small">父图已变更，请取消勾选后重新选择。</p>)}
         </div>
       )}
-      <div hidden={!!parentId}>
-        <FigureSketch engine={engine} disabled={!!busy || !!parentId} onChange={setSketch} />
+      <div hidden={!!stemBase || !!parentId}>
+        <FigureSketch engine={engine} disabled={!!busy || !!stemBase || !!parentId} onChange={setSketch} />
       </div>
-
-      {stemBase && (
-        <label className="review-check">
-          <input type="checkbox" checked={useStem} disabled={!!busy} onChange={e => setUseStem(e.target.checked)} />
-          沿用题图坐标和图形，只补充解析所需的辅助线与标注
-        </label>
-      )}
 
       {busy === 'gen' ? (
         <FigureDrawingAnim message={progress} engine={engine} onStop={() => abort.current?.abort()} />
@@ -387,11 +411,11 @@ export function AiFigurePanel({ card, parentFigures = [], target, aiReady, onAtt
           )}
         </div>
       ) : engine === 'spec' && baseSpec ? (
-        <p className="muted small">写一句调整要求后点「按要求调整」，可修改{baseLabel}。</p>
+        <p className="muted small">写一句调整要求后点「按要求调整」，可修改{stemBase ? '已有解析标注' : '当前的 AI 图'}。</p>
       ) : null}
 
-      {editable?.spec && busy !== 'gen' && (
-        <FigureTools spec={editable.spec} context={{ target, givenText: q.stem }} disabled={!!busy} existing={!result}
+      {editable?.spec && (!stemBase || layer) && busy !== 'gen' && (
+        <FigureTools spec={editable.spec} stem={layer} context={{ target, givenText: q.stem }} disabled={!!busy} existing={!result}
           onChange={(spec, canvas, issues) => {
             setResult({ ok: true, engine: 'spec', spec, canvas, issues, at: Date.now(),
               summary: editable.summary, assumptions: editable.assumptions, instruction: editable.instruction ?? '', timings: '本机编辑 · 未调用模型' });
@@ -410,7 +434,9 @@ export function AiFigurePanel({ card, parentFigures = [], target, aiReady, onAtt
           placeholder={
             engine === 'image'
               ? '例如：简约黑白线条试卷插画；俯视图视角；画出烧杯、酒精灯与温度计；不要文字标注。请勿填写学生姓名等个人信息'
-              : '例如：把 D 画在 BC 的中点；x 轴范围到 6；去掉网格；标出 ∠B 的度数（只能标题干给出的）。请勿填写学生姓名等个人信息'
+              : stemBase
+                ? '例如：用虚线连接 A、B 两点，或在 A 点画竖直向下的箭头并标注 G。请勿填写个人信息'
+                : '例如：把 D 画在 BC 的中点；x 轴范围到 6；去掉网格；标出 ∠B 的度数（只能标题干给出的）。请勿填写学生姓名等个人信息'
           }
           onChange={(e) => setInstruction(e.target.value)}
         />
@@ -437,10 +463,10 @@ export function AiFigurePanel({ card, parentFigures = [], target, aiReady, onAtt
             '参考父图生成'
           ) : sketch !== undefined ? (
             engine === 'image' ? '参考草图生成' : '识别并精修草图'
+          ) : stemBase ? (
+            local ? '在题图上生成解析（本机）' : '在题图上生成解析'
           ) : local ? (
             '本机绘制'
-          ) : stemBase && useStem ? (
-            '在题图上生成解析'
           ) : result ? (
             '重新生成'
           ) : engine === 'image' ? (

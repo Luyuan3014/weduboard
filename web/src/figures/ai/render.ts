@@ -1,7 +1,7 @@
 // AI 题图的确定性渲染：FigureSpec → Canvas 2D。
 // 只读取已校验的绘图描述，不执行任何来自模型的代码；表达式由白名单解析器求值。
 // 输出固定宽度的高分辨率位图（长边 ≈ 1200 px），存成 PNG 资源后与其他题图完全一样地用于题卡、PDF、PNG。
-import { compileFn, dist, evalConst, resolveFigure, type FigureSpec, type ItemSpec, type Num, type Resolved, type Vec } from './dsl';
+import { compileFn, dist, evalConst, figureAdditions, resolveFigure, type FigureSpec, type ItemSpec, type Num, type Resolved, type Vec } from './dsl';
 import { chemRuns } from '../../subjects/chem';
 
 export const FIGURE_RENDER_WIDTH = 1200;
@@ -181,15 +181,33 @@ export function drawFigure(ctx: Ctx, spec: FigureSpec, W = FIGURE_RENDER_WIDTH):
   return size;
 }
 
-/** 浏览器：渲染为 canvas（白底）。 */
-export function renderFigureCanvas(spec: FigureSpec, W = FIGURE_RENDER_WIDTH): HTMLCanvasElement {
-  const { width, height } = figureSize(spec, W);
+/** 增补层只借用题图的坐标变换。新增点不参与取景，也不重新排列题图标签。 */
+export function drawFigureAnnotations(ctx: Ctx, stem: FigureSpec, spec: FigureSpec, W = FIGURE_RENDER_WIDTH) {
+  const additions = figureAdditions(stem, spec);
+  if (!additions) throw new Error('解析图没有保留当前题图，已停止绘制。请重新生成解析标注。');
+  const layout = sceneLayout(stem, resolveFigure(stem), W);
+  ctx.save();
+  ctx.lineCap = ctx.lineJoin = 'round';
+  drawScene(ctx, { ...spec, ...additions, axes: undefined }, resolveFigure(spec), W, layout);
+  ctx.restore();
+}
+
+export type StemLayer = { spec: FigureSpec; image: CanvasImageSource & RenderResult };
+
+/** 浏览器：锁定题图时在新画布上复制已核对的原图，不改动缓存中的题图。 */
+export function renderFigureCanvas(spec: FigureSpec, W = FIGURE_RENDER_WIDTH, stem?: StemLayer): HTMLCanvasElement {
+  const { width, height } = figureSize(stem?.spec ?? spec, W);
   const c = document.createElement('canvas');
   c.width = width;
   c.height = height;
   const ctx = c.getContext('2d');
   if (!ctx) throw new Error('浏览器无法创建画布');
-  drawFigure(ctx, spec, W);
+  if (stem) {
+    if (stem.image.width !== width || stem.image.height !== height)
+      throw new Error('题图尺寸与绘图描述不符，无法对齐解析标注。请先核对题图。');
+    ctx.drawImage(stem.image, 0, 0);
+    drawFigureAnnotations(ctx, stem.spec, spec, W);
+  } else drawFigure(ctx, spec, W);
   return c;
 }
 
@@ -449,8 +467,7 @@ function defaultLabel(id: string): string {
   return m ? `${m[1]}_${m[2]}${m[3]}` : id;
 }
 
-function drawScene(ctx: Ctx, spec: FigureSpec, r: Resolved, W: number) {
-  const L = sceneLayout(spec, r, W);
+function drawScene(ctx: Ctx, spec: FigureSpec, r: Resolved, W: number, L = sceneLayout(spec, r, W)) {
   const { U, toPx } = L;
   const H = L.size.height;
   const P = (id: string) => toPx(r.pts.get(id)!);

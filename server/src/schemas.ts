@@ -349,6 +349,8 @@ export const FIGURE_INSTRUCTION_MAX = 200;
 export const figureRequestSchema = z.object({
   /** 以同题的规则题图为底稿，模型只返回解析图新增的点和图元。 */
   extendStem: z.boolean().optional(),
+  /** 调整时提供上一版的增补部分，底稿仍是 previous。 */
+  previousAnnotations: z.unknown().optional(),
   parentSpec: z.unknown().optional(),
   referenceImage: dataUrl.optional(),
   referenceKind: z.literal('parent').optional(),

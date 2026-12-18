@@ -85,6 +85,7 @@ export function explainHypotenuse(triangle: FigureSpec, question: { stem: string
   }
   const side = base.items.find(it => it.type === 'segment' && hyp.includes(it.from + it.to));
   if (side?.type !== 'segment') return;
-  side.label = answer[2];
+  if (previous) base.items.push({ ...side, label: answer[2] });
+  else side.label = answer[2];
   return base;
 }

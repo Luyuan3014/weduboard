@@ -144,6 +144,7 @@ const tri = {
   const explain = { ...req, target: 'explanation' as const, extendStem: true, previous: base, question: { stem, answer: '5', explanation: '由勾股定理得 AB=5。' } };
   const solution = dsl.localFigure(explain);
   assert.equal(solution.spec.items.at(-1).label, '5');
+  assert.equal(dsl.figureAdditions(base, solution.spec).items.length, 1);
   assert.equal(solution.spec.points[1].pos, 'NE');
   assert.equal(base.items.at(-1).label, undefined);
   assert.equal(dsl.localFigure({ ...explain, question: { stem, answer: '6' } }), undefined);
@@ -217,6 +218,8 @@ const tri = {
   assert.deepEqual(delta.spec.points.slice(0, 3), parseFigureSpec(tri).spec.points);
   assert.equal(delta.spec.items.length, tri.items.length + 1);
   assert.equal(tri.points.length, 3);
+  for (const item of [tri.items[0], { type: 'circle', center: 'A', radius: 4, fill: 'gray' }, { type: 'rect', at: 'C', w: 2, h: 1 }])
+    assert.match(extend(out({ items: [item] }), 1).join(), /重复原图元/);
   ok('选项含答案仍拦截逆序边、独立文字及角度泄题，提示词隔离答案，增补解析图保留原坐标');
   const skew = structuredClone(tri);
   skew.points[1].at = [0.5, 3];
@@ -270,6 +273,19 @@ const tri = {
   assert.ok(model.sanitizeFigureRef({ ...ref, origin: 'parent', ai: meta }).ai);
   // AI 图就是普通题图：待补图状态、导出取图、学生版不取解析图、引用计数
   const withFig = { ...q, figure: { required: true, image: clean }, explanationFigure: { ...clean, assetId: 'a_fig_2' } };
+  const base = clean.ai.spec;
+  const additions = { points: [{ id: 'M', midpoint: ['A','B'] }], items: [{ type: 'segment', from: 'C', to: 'M', style: 'dashed' }] };
+  const last = parseFigureSpec({ ...base, points: [...base.points, ...additions.points], items: [...base.items, ...additions.items] }).spec;
+  const adjust = (previous?: unknown) => ai.buildFigureRequest({ ...card, question: withFig }, 'explanation', {
+    requestId: 'fg_adjust_123', instruction: '改成蓝色', stemBase: base, previous,
+  });
+  assert.equal(adjust().extendStem, true);
+  assert.equal(adjust(last).previous, base);
+  assert.deepEqual(adjust(last).previousAnnotations, additions);
+  assert.equal(adjust({ ...last, caption: '另一道题' }).previousAnnotations, undefined);
+  const { figureUserText } = await import(srv('prompts.ts'));
+  assert.match(figureUserText(adjust(last)), /previous_annotations.*dashed/);
+  ok('锁定题图生成和调整始终使用本题原图，只有同一底图的新增标注可用于调整');
   assert.equal(model.figureState(withFig), 'ok');
   assert.deepEqual(model.exportFigureIds(withFig, 'student'), ['a_fig_1']);
   assert.deepEqual(model.exportFigureIds(withFig, 'teacher'), ['a_fig_1', 'a_fig_2']);
@@ -341,6 +357,40 @@ const tri = {
     if (name === 'circle') assert.match(svg, /A[\d. ]+A[\d. ]+/);
   }
   ok('原生 SVG 与画布尺寸一致，弧线极值、非等比端点、整圆、文字转义、虚线和嵌套裁剪');
+  {
+    const track = parseFigureSpec({
+      version: 1, kind: 'diagram',
+      points: Object.entries({ O: [3,6], P: [0,6], T: [3,3], R: [8,3], A: [1.32,3.76], B: [6,3.2], L: [0,0], F: [9,0] })
+        .map(([id, at]) => ({ id, at, label: id === 'A' || id === 'B' ? id : '' })),
+      items: [
+        { type: 'arc', center: 'O', from: 'P', to: 'T' }, { type: 'surface', from: 'T', to: 'R' },
+        { type: 'circle', center: 'A', radius: 0.2 }, { type: 'circle', center: 'B', radius: 0.2 },
+        { type: 'surface', from: 'L', to: 'F' }, { type: 'rect', at: [2.8,2.8], w: 0.4, h: 0.2 },
+      ],
+    }).spec;
+    const original = makeCtx();
+    const size = render.drawFigure(original.ctx, track);
+    const { makeFigureValidator } = await import(srv('routes/figure.ts'));
+    const validate = makeFigureValidator({ extendStem: true, previous: track, target: 'explanation', question: { stem: '如图，两球 A、B' } });
+    const out = { spec: {
+      view: { x: [-99,99], y: [-99,99] }, points: [{ id: 'B', at: [100,100] }],
+      items: [{ type: 'force', at: 'B', angle: 0, length: 3.05, label: 'v' }],
+    } };
+    assert.deepEqual(validate(out, 0), []);
+    const spec = parseFigureSpec(out.spec).spec;
+    assert.notDeepEqual(render.figureSize(spec), size, '此例若按整张图重新取景会缩小题图');
+    const overlay = makeCtx();
+    render.drawFigureAnnotations(overlay.ctx, track, spec);
+    const ball = original.calls.filter(c => c.m === 'ellipse').at(-1)!.a.slice(0, 2);
+    assert.deepEqual(overlay.calls.find(c => c.m === 'moveTo')!.a, ball, '箭头从原图 B 球球心出发');
+    assert.deepEqual(overlay.texts.map(t => t.t), ['v']);
+    assert.ok(!overlay.calls.some(c => c.m === 'ellipse' || c.m === 'fillRect'));
+    assert.throws(() => render.drawFigureAnnotations(overlay.ctx, track, { ...spec, points: [] }), /没有保留/);
+    const svg = renderFigureSvg(spec, makeCtx().ctx, track);
+    assert.ok(svg.includes('viewBox="0 0 ' + size.width + ' ' + size.height + '"'));
+    assert.ok(svg.includes('>v</text>') && svg.includes('>B</text>'));
+    ok('圆弧轨道与两球的原布局不变，模型改坐标和视窗无效，Canvas 仅叠加箭头，SVG 沿用题图画幅');
+  }
   // 点名斜体、下标；直角顶点 C 的标签放在三角形外侧（左下）
   const { ctx, texts } = makeCtx();
   render.drawFigure(ctx, parseFigureSpec(tri).spec);
