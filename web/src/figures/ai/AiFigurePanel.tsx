@@ -11,7 +11,9 @@ import { assetsVersion, getImageSource, subscribeAssets } from '../../images/ass
 import { uid } from '../../lib/id';
 import { Icon } from '../../ui/icons';
 import { SegGroup } from '../../ui/Segmented';
+import { Select } from '../../ui/controls';
 import { ui } from '../../ui/uiStore';
+import type { ReasoningEffort } from '../../harness/api';
 import { FigureImage } from '../FigureImage';
 import { openFigureViewer } from '../FigureViewer';
 import { assetDataUrl, createFigureAsset, dataUrlToCanvas } from '../figureAssets';
@@ -54,6 +56,25 @@ type ImageOk = {
 
 type Ok = SpecOk | ImageOk;
 
+const FIGURE_EFFORT_OPTIONS: { value: ReasoningEffort | ''; label: string; hint?: string }[] = [
+  { value: '', label: '跟随默认（快速）', hint: '服务端默认快速模式，本机代理通常落到 low' },
+  { value: 'low', label: '低（low）' },
+  { value: 'medium', label: '中（medium）' },
+  { value: 'high', label: '高（high）' },
+  { value: 'xhigh', label: '超高（xhigh）' },
+  { value: 'max', label: '最高（max）' },
+  { value: 'ultra', label: '极限（ultra）' },
+  { value: 'none', label: '关闭思考（none）', hint: '部分代理会映射为 low' },
+  { value: 'auto', label: '自动（不发送）', hint: '由模型或网关决定' },
+];
+
+function effortHint(effort: ReasoningEffort | ''): string {
+  if (!effort) return '当前跟随服务端默认快速模式';
+  if (effort === 'none') return '请求关闭思考；部分代理会落到 low';
+  if (effort === 'auto') return '不发送 reasoning_effort，由模型或网关决定';
+  return `发送 reasoning_effort: ${effort}`;
+}
+
 interface Props {
   card: QuestionCard;
   parentFigures?: { ref: FigureRef; label: string }[];
@@ -93,6 +114,7 @@ export function AiFigurePanel({ card, parentFigures = [], target, aiReady, onAtt
   const parentSpec = engine === 'spec' ? parent?.ref.ai?.spec : undefined;
   const [aspect, setAspect] = useState<ImageFigureAspect>('4:3');
   const [instruction, setInstruction] = useState('');
+  const [effort, setEffort] = useState<ReasoningEffort | ''>('');
   const [progress, setProgress] = useState('');
   const [busy, setBusy] = useState<null | 'gen' | 'save'>(null);
   const [error, setError] = useState<string | null>(null);
@@ -179,7 +201,7 @@ export function AiFigurePanel({ card, parentFigures = [], target, aiReady, onAtt
         });
       } else {
         const previous = mode === 'adjust' ? prevSpec : undefined;
-        const input = buildFigureRequest(card, target, { requestId: uid('fg'), instruction, previous, stemBase });
+        const input = buildFigureRequest(card, target, { requestId: uid('fg'), instruction, previous, stemBase, effort: effort || undefined });
         setProgress('正在提交绘图请求…');
         const res: FigureResponse = mode === 'fresh' && local ? local
           : await generateFigure({ ...input, referenceImage, referenceKind, parentSpec }, ac.signal, setProgress);
@@ -273,6 +295,25 @@ export function AiFigurePanel({ card, parentFigures = [], target, aiReady, onAtt
           </span>
         )}
       </div>
+
+      {engine === 'spec' && !local && (
+        <div className="fig-effort-row">
+          <span className="muted small">模型思考强度</span>
+          <Select
+            ariaLabel="模型思考强度"
+            value={effort}
+            options={FIGURE_EFFORT_OPTIONS}
+            onChange={(v) => {
+              setEffort(v);
+              resetPreview();
+            }}
+            disabled={!!busy}
+            size="sm"
+            title="规则矢量图调用对话模型时发送的 reasoning_effort；默认跟随服务端快速模式"
+          />
+          <span className="muted small">{effortHint(effort)}</span>
+        </div>
+      )}
 
       <p className="muted small">
         {engine === 'spec' ? (

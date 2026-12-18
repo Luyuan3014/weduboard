@@ -196,6 +196,8 @@ const tri = {
   assert.equal(body.subject, '');
   assert.equal(schemas.figureRequestSchema.safeParse({ ...body, instruction: 'x'.repeat(201) }).success, false);
   assert.equal(schemas.figureRequestSchema.safeParse({ ...body, target: 'answer' }).success, false);
+  assert.equal(schemas.figureRequestSchema.safeParse({ ...body, effort: 'high' }).success, true);
+  assert.equal(schemas.figureRequestSchema.safeParse({ ...body, effort: 'bogus' }).success, false);
   const text = prompts.figureUserText(body);
   assert.equal((text.match(/<teacher_instruction>/g) ?? []).length, 1);
   assert.equal((text.match(/<\/teacher_instruction>/g) ?? []).length, 1);
@@ -250,6 +252,9 @@ const tri = {
     source: { elementIds: [], bbox: { minX: 0, minY: 0, maxX: 1, maxY: 1 }, snapshotHash: 'h', confirmed: { regions: [{ id: 'r1', kind: 'figure', content: '直角三角形 ABC，C 处有直角符号' }], adoptedAssumptions: ['∠C=90°'], rejectedAssumptions: ['∠B=30°'], topics: [], teacherNote: '', manual: false }, params: { grade: '八年级', subject: '数学', type: '解答', difficulty: '基础', count: 1, goal: '' } },
   };
   const req = ai.buildFigureRequest(card, 'stem', { requestId: 'fg_123456789', instruction: '  标出直角  ' });
+  const effortReq = ai.buildFigureRequest(card, 'explanation', { requestId: 'fg_effort_123', instruction: '', stemBase: tri, effort: 'high' });
+  assert.equal(effortReq.effort, 'high');
+  assert.equal(ai.buildFigureRequest(card, 'explanation', { requestId: 'fg_effort_124', instruction: '', stemBase: tri }).effort, undefined);
   assert.equal(req.subject, '数学');
   assert.equal(req.instruction, '标出直角');
   assert.ok(req.figureConditions.includes('直角三角形') && req.figureConditions.includes('不得作为条件') && req.figureConditions.includes('∠B=30°'));

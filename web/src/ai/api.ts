@@ -2,6 +2,7 @@
 import { store } from '../board/store';
 import type { ConfirmedUnderstanding, GenParams, HealthInfo, Question, Recognition, UsageInfo } from './types';
 import type { FigureSpec, FigureTiming } from '../figures/ai/dsl';
+import type { ReasoningEffort } from '../harness/api';
 
 export class ApiFailure extends Error {
   code: string;
@@ -215,6 +216,7 @@ export interface FigureRequestInput {
   extendStem?: boolean;
   previousAnnotations?: Pick<FigureSpec, 'points' | 'items'>;
   parentSpec?: FigureSpec;
+  effort?: ReasoningEffort;
   referenceImage?: string;
   referenceKind?: 'parent';
   requestId: string;

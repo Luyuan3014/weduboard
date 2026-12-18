@@ -144,7 +144,7 @@ const SLOT_DEFS: {
     short: '命题',
     title: '理科命题与编排',
     tag: 'Reasoning',
-    desc: '出题、变式生成、规则绘图与试卷规划',
+    desc: '出题、变式生成与试卷规划（规则绘图单次走快速模式，不受此档位影响）',
     emptyLabel: '跟随主模型',
     unsetText: '未配置',
   },

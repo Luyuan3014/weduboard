@@ -3,6 +3,7 @@
 import type { FigureRequestInput, FigureResponse } from '../../ai/api';
 import type { AiFigureMeta, Question } from '../../ai/types';
 import type { QuestionCard } from '../../cards/types';
+import type { ReasoningEffort } from '../../harness/api';
 import { analyzeFigure, figureAdditions, type FigureIssue, type FigureSpec } from './dsl';
 
 /** 调整要求长度上限（与后端 FIGURE_INSTRUCTION_MAX 一致） */
@@ -70,7 +71,7 @@ export function figureConditionsOf(card: QuestionCard): string {
 export function buildFigureRequest(
   card: QuestionCard,
   target: FigureTarget,
-  opts: { requestId: string; instruction: string; previous?: FigureSpec; stemBase?: FigureSpec },
+  opts: { requestId: string; instruction: string; previous?: FigureSpec; stemBase?: FigureSpec; effort?: ReasoningEffort },
 ): FigureRequestInput {
   const q = card.question;
   const p = card.gen?.params ?? card.source?.params;
@@ -89,6 +90,7 @@ export function buildFigureRequest(
     grade: (p?.grade ?? '').slice(0, 20),
     figureConditions: figureConditionsOf(card),
     instruction: normalizeInstruction(opts.instruction),
+    ...(opts.effort ? { effort: opts.effort } : {}),
     ...(opts.stemBase && target === 'explanation'
       ? { extendStem: true, previous: opts.stemBase, previousAnnotations: opts.previous && figureAdditions(opts.stemBase, opts.previous) }
       : opts.previous ? { previous: opts.previous } : {}),
