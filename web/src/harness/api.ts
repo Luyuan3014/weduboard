@@ -2,10 +2,14 @@
 import { ApiFailure, getAccessCode } from '../ai/api';
 import type { Question } from '../ai/types';
 
+export type ReasoningEffort = 'auto' | 'none' | 'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'ultra';
+export type EffortRole = 'default' | 'vision' | 'reasoning' | 'fast';
+
 export interface ProviderExtra {
   temperature?: number | null;
   maxTokens?: number;
   reasoningHeadroom?: number;
+  reasoningEffort?: ReasoningEffort;
   responseFormat?: 'json_schema' | 'json_object' | 'none';
 }
 
@@ -33,6 +37,7 @@ export interface AiRoutingConfig {
   reasoningSlot: SlotBinding | null;
   fastSlot: SlotBinding | null;
   imageSlot: SlotBinding | null;
+  roleEffort: Partial<Record<EffortRole, ReasoningEffort>>;
   selfCheck: boolean | null;
 }
 
@@ -51,6 +56,7 @@ export interface ResolvedSlotSummary {
   providerId: string;
   providerName: string;
   model: string;
+  reasoningEffort?: ReasoningEffort;
 }
 
 export interface ModelSettingsResponse {

@@ -576,6 +576,9 @@
 
 .slot-control {
   min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
 }
 
 .slot-control .ui-select {

@@ -17,8 +17,10 @@ import {
   testModelConnection,
   type AiProviderView,
   type AiRoutingConfig,
+  type EffortRole,
   type ModelSettingsResponse,
   type ProviderPreset,
+  type ReasoningEffort,
   type SlotBinding,
   type TeachingContextItem,
 } from './api';
@@ -171,6 +173,38 @@ const SLOT_DEFS: {
 const IMAGE_ONLY_MODEL_RE =
   /(dall-e|gpt-image|qwen-image|flux|kolors|cogview|seedream|wanx|wan\d+\.\d+-(?:t2i|image)|stable-diffusion|sdxl|imagen|midjourney|jimeng|ideogram|recraft)/i;
 
+const EFFORT_LABELS: Record<ReasoningEffort, string> = {
+  auto: '自动',
+  none: '关闭',
+  low: '低',
+  medium: '中',
+  high: '高',
+  xhigh: '超高',
+  max: '最高',
+  ultra: '极限',
+};
+const PROVIDER_EFFORT_OPTIONS: { value: ReasoningEffort; label: string }[] = [
+  { value: 'auto', label: '自动（不发送，由网关决定）' },
+  { value: 'none', label: '关闭思考（none）' },
+  { value: 'low', label: '低（low）' },
+  { value: 'medium', label: '中（medium）' },
+  { value: 'high', label: '高（high）' },
+  { value: 'xhigh', label: '超高（xhigh）' },
+  { value: 'max', label: '最高（max）' },
+  { value: 'ultra', label: '极限（ultra）' },
+];
+const ROLE_EFFORT_OPTIONS: { value: ReasoningEffort | ''; label: string }[] = [
+  { value: '', label: '思考：跟随模型默认' },
+  { value: 'auto', label: '思考：自动（不发送）' },
+  { value: 'none', label: '思考：关闭' },
+  { value: 'low', label: '思考：低' },
+  { value: 'medium', label: '思考：中' },
+  { value: 'high', label: '思考：高' },
+  { value: 'xhigh', label: '思考：超高' },
+  { value: 'max', label: '思考：最高' },
+  { value: 'ultra', label: '思考：极限' },
+];
+
 function isImageOnlyModel(model: string): boolean {
   return IMAGE_ONLY_MODEL_RE.test((model || '').trim());
 }
@@ -220,6 +254,7 @@ export function SettingsDialog({ initialTab, onClose, onChanged, notify }: Props
   const [selectedModel, setSelectedModel] = useState('');
   const [modelChoices, setModelChoices] = useState<string[]>([]);
   const [headroom, setHeadroom] = useState(0);
+  const [effort, setEffort] = useState<ReasoningEffort>('auto');
   const [testing, setTesting] = useState(false);
   const [scanning, setScanning] = useState(false);
   const [savingProv, setSavingProv] = useState(false);
@@ -351,6 +386,7 @@ export function SettingsDialog({ initialTab, onClose, onChanged, notify }: Props
     setModelChoices(p?.suggestedModels ?? []);
     setSelectedModel(p?.suggestedModels[0] ?? '');
     setHeadroom(p?.id === 'deepseek' ? 8000 : 0);
+    setEffort('auto');
     setProbeMsg(null);
   };
 
@@ -383,6 +419,7 @@ export function SettingsDialog({ initialTab, onClose, onChanged, notify }: Props
     setModelChoices(choices);
     setSelectedModel(p.models[0] ?? choices[0] ?? '');
     setHeadroom(p.extra.reasoningHeadroom ?? 0);
+    setEffort(p.extra.reasoningEffort ?? 'auto');
     setProbeMsg(null);
     setProviderMode('manual');
   };
@@ -475,6 +512,7 @@ export function SettingsDialog({ initialTab, onClose, onChanged, notify }: Props
           return;
         }
       }
+      const prevExtra = data?.providers.find((p) => p.id === editingProvId)?.extra ?? {};
       await saveProvider({
         id: editingProvId ?? undefined,
         name: provName.trim(),
@@ -482,7 +520,7 @@ export function SettingsDialog({ initialTab, onClose, onChanged, notify }: Props
         apiKey: editingProvId && !apiKey.trim() ? undefined : apiKey.trim(),
         allowEmptyKey,
         models: [model],
-        extra: { reasoningHeadroom: headroom > 0 ? headroom : 0 },
+        extra: { ...prevExtra, reasoningHeadroom: headroom > 0 ? headroom : 0, reasoningEffort: effort },
       });
       const wasEditing = Boolean(editingProvId);
       setApiKey('');
@@ -676,6 +714,7 @@ export function SettingsDialog({ initialTab, onClose, onChanged, notify }: Props
                         const isInUse = slots.length > 0;
                         const firstModel = p.models[0] ?? '';
                         const imageModel = isImageOnlyModel(firstModel);
+                        const provEffort = p.extra.reasoningEffort ?? 'auto';
                         return (
                           <div key={p.id} className={`prov-card ${isInUse ? 'is-in-use' : ''}`}>
                             <div className="prov-card-top">
@@ -752,6 +791,9 @@ export function SettingsDialog({ initialTab, onClose, onChanged, notify }: Props
                               {(p.extra.reasoningHeadroom ?? 0) > 0 && (
                                 <span className="prov-meta-tag">思考余量 {p.extra.reasoningHeadroom}</span>
                               )}
+                              {provEffort !== 'auto' && (
+                                <span className="prov-meta-tag">思考强度 {EFFORT_LABELS[provEffort]}</span>
+                              )}
                             </div>
 
                             <div className="prov-card-foot">
@@ -805,10 +847,13 @@ export function SettingsDialog({ initialTab, onClose, onChanged, notify }: Props
                   <div className="slot-table">
                     {SLOT_DEFS.map((def) => {
                       const r = data?.resolved[def.key] ?? null;
+                      const effortRole: EffortRole | null = def.key === 'image' ? null : def.key;
+                      const roleEffort: ReasoningEffort | '' = effortRole ? (data?.routing.roleEffort?.[effortRole] ?? '') : '';
                       const visionTextOnly = def.key === 'vision' && Boolean(r) && data?.visionCapability?.supportsVision === false;
                       const statusClass = visionTextOnly ? 'is-warn' : r ? 'is-ok' : def.key === 'image' ? 'is-idle' : 'is-warn';
+                      const effortText = effortRole && r?.reasoningEffort ? ` · 思考：${EFFORT_LABELS[r.reasoningEffort]}` : '';
                       const effectiveText = r
-                        ? `${r.providerName} · ${r.model}${r.source === 'env' ? '（.env）' : ''}`
+                        ? `${r.providerName} · ${r.model}${r.source === 'env' ? '（.env）' : ''}${effortText}`
                         : def.unsetText;
                       return (
                         <div key={def.key} className="slot-row">
@@ -837,6 +882,20 @@ export function SettingsDialog({ initialTab, onClose, onChanged, notify }: Props
                               onChange={(v) => void updateRouting({ [def.routingKey]: parseSlotValue(v) })}
                               size="sm"
                             />
+                            {effortRole && (
+                              <Select
+                                ariaLabel={`${def.title} 思考强度`}
+                                value={roleEffort}
+                                options={ROLE_EFFORT_OPTIONS}
+                                onChange={(v) => {
+                                  const next = { ...(data?.routing.roleEffort ?? {}) };
+                                  if (v) next[effortRole] = v;
+                                  else delete next[effortRole];
+                                  void updateRouting({ roleEffort: next });
+                                }}
+                                size="sm"
+                              />
+                            )}
                           </div>
                         </div>
                       );
@@ -1150,8 +1209,18 @@ export function SettingsDialog({ initialTab, onClose, onChanged, notify }: Props
                     placeholder="点击选择模型，或先扫描服务端"
                   />
                 </div>
+                <div className="harness-field">
+                  <span>思考强度（reasoning_effort，推理模型可选；普通模型保持自动）</span>
+                  <Select
+                    ariaLabel="思考强度"
+                    value={effort}
+                    options={PROVIDER_EFFORT_OPTIONS}
+                    onChange={setEffort}
+                  />
+                  <p className="muted small">自动 = 不发送该参数；若模型不支持所选档位，会自动降级到下一档并记住，直到被接受或回退为自动。</p>
+                </div>
                 <label className="harness-field">
-                  <span>推理模型思考余量 Tokens（普通模型填 0，R1/QwQ 建议 8000）</span>
+                  <span>推理模型思考余量 Tokens（只影响输出上限，不控制思考强度；普通模型填 0，R1/QwQ 建议 8000）</span>
                   <input
                     className="ui-input"
                     type="number"
