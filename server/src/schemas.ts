@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { REASONING_EFFORTS } from './config.js';
 import { knowledgePointErrors, normalizeKnowledgePoints } from './shared/knowledge.js';
 import { QUESTION_TYPES, SUBJECTS, stepScores, subjectOf, type GValue } from './shared/subjects.js';
 import { gMismatch, physicsAnswerIssues } from './shared/units.js';
@@ -371,6 +372,8 @@ export const figureRequestSchema = z.object({
   figureConditions: z.string().max(800).optional().default(''),
   /** 老师的简短调整要求（只影响画法，不能改变规则与结构） */
   instruction: z.string().max(FIGURE_INSTRUCTION_MAX, `调整要求不能超过 ${FIGURE_INSTRUCTION_MAX} 字`).optional().default(''),
+  /** 规则矢量图单次思考强度；不传则用服务端默认（快速模式） */
+  effort: z.enum(REASONING_EFFORTS).optional(),
   /** 上一版绘图描述（调整时在它的基础上修改）；路由里再用 parseFigureSpec 校验 */
   previous: z.unknown().optional(),
 });

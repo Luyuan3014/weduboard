@@ -171,6 +171,9 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     case 'reject-reasoning-effort':
       if (body.reasoning_effort !== undefined) return json(res, 400, { error: { message: "Unsupported parameter: 'reasoning_effort' is not supported with this model." } });
       return ok({ a: 20 });
+    case 'reject-prompt-cache-key':
+      if (body.prompt_cache_key !== undefined) return json(res, 400, { error: { message: "Unsupported parameter: 'prompt_cache_key' is not supported with this model." } });
+      return ok({ a: 23 });
     case 'effort-up-to-high':
       if (typeof body.reasoning_effort === 'string' && ['xhigh', 'max', 'ultra'].includes(body.reasoning_effort))
         return json(res, 400, { error: { message: `Invalid value: '${body.reasoning_effort}'. Supported values are: 'low', 'medium', 'high', 'none'.` } });
@@ -474,6 +477,20 @@ try {
     config.ai.temperature = 0.4;
     L.resetLlmCompat();
     assert.equal(L.rejectedParam('something else', { temperature: 1 }), null);
+    const callWithKey = (model: string) => {
+      config.ai.model = model;
+      return L.chatJson({ identity: 'check-llm', signal: new AbortController().signal }, { system: 's', userText: 'u', schema, schemaName: 't', sessionKey: 'fig_stable_key' });
+    };
+    L.resetLlmCompat();
+    assert.deepEqual(await callWithKey('default-ok'), { a: 1 });
+    assert.equal(seen.at(-1)!.body.prompt_cache_key, 'fig_stable_key', '稳定会话键作为 prompt_cache_key 发送，供代理复用会话与前缀缓存');
+    assert.deepEqual(await callWithKey('reject-prompt-cache-key'), { a: 23 });
+    const pk = reqs('reject-prompt-cache-key');
+    assert.equal(pk.length, 2);
+    assert.equal(pk[0].body.prompt_cache_key, 'fig_stable_key');
+    assert.ok(!('prompt_cache_key' in pk[1].body), '上游不支持 prompt_cache_key → 去掉后立即重试');
+    assert.equal(L.llmCompat().promptCacheKey, false, '记住（本进程）');
+    L.resetLlmCompat();
     ok('参数回退：上游 400 拒绝 temperature / stream_options / response_format / max_tokens / stream 时去掉或换写法立即重试并记住；WEDUBOARD_AI_TEMPERATURE=none 不发送（0 仍合法）');
   }
 
@@ -502,6 +519,13 @@ try {
     L.resetLlmCompat();
     await call('default-ok');
     assert.equal(seen.at(-1)!.body.reasoning_effort, 'high', '非 auto：发送 reasoning_effort');
+    await L.chatJson({ identity: 'check-llm', signal: new AbortController().signal }, { system: 's', userText: 'u', schema, schemaName: 't', effort: 'none' });
+    assert.equal(seen.at(-1)!.body.reasoning_effort, 'none', '单次调用可覆盖思考强度（规则绘图走快速模式）');
+    await call('default-ok');
+    const defaultKey = seen.at(-1)!.body.prompt_cache_key;
+    assert.ok(typeof defaultKey === 'string' && defaultKey.startsWith('wb_'), '未指定会话键时按系统提示词/角色/模型派生稳定 prompt_cache_key');
+    await call('default-ok');
+    assert.equal(seen.at(-1)!.body.prompt_cache_key, defaultKey, '同一系统提示词/角色/模型默认复用同一个会话键');
 
     config.ai.reasoningEffort = 'medium';
     L.resetLlmCompat();

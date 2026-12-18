@@ -14,7 +14,7 @@
 // - 400/422 说某个参数不支持（temperature、response_format、stream_options、stream、max_tokens）：去掉 / 换掉该参数立即重试，
 //   并在本进程内记住（之后的调用不再发送）。WEDUBOARD_AI_TEMPERATURE=none 可直接不发 temperature。
 //   思考强度 reasoning_effort 被拒时逐档降级（ultra → max → xhigh → high → medium → low → none → auto），记住被拒档位。
-import { randomUUID } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { config, missingModelEnv, REASONING_EFFORTS, type ReasoningEffort } from './config.js';
 import { ApiError, notConfiguredError } from './errors.js';
@@ -47,6 +47,10 @@ export interface JsonCallOptions<S extends z.ZodTypeAny> {
   validate?: (v: z.infer<S>, attempt: number) => string[];
   /** 这次调用期望的输出上限（会被 WEDUBOARD_AI_MIN_TOKENS 抬高，并加上思考余量） */
   maxTokens?: number;
+  /** 本次调用的思考强度覆盖（不改变角色/路由配置） */
+  effort?: ReasoningEffort;
+  /** 稳定的会话/缓存键：同一题或同一对话复用，便于上游复用前缀缓存 */
+  sessionKey?: string;
 }
 
 // ---------------- 兼容性：本进程内记住上游不接受的参数 ----------------
@@ -60,6 +64,7 @@ export interface Compat {
   streamOptions: boolean;
   stream: boolean;
   maxTokensParam: 'max_tokens' | 'max_completion_tokens' | 'none';
+  promptCacheKey: boolean;
 }
 let compat: Compat = freshCompat();
 const dbCompatByEndpoint = new Map<string, Compat>();
@@ -74,6 +79,7 @@ function freshCompat(ep?: ResolvedEndpoint): Compat {
     streamOptions: config.ai.streamUsage,
     stream: config.ai.stream,
     maxTokensParam: config.ai.maxTokensParam,
+    promptCacheKey: true,
   };
 }
 function compatFor(ep: ResolvedEndpoint): Compat {
@@ -402,13 +408,14 @@ function messagesHaveImage(messages: Msg[]): boolean {
   );
 }
 
-export type CompatKey = 'temperature' | 'reasoningEffort' | 'responseFormat' | 'streamOptions' | 'stream' | 'maxTokensParam';
+export type CompatKey = 'temperature' | 'reasoningEffort' | 'responseFormat' | 'streamOptions' | 'stream' | 'maxTokensParam' | 'promptCacheKey';
 
 /** 上游说哪个参数不支持；返回已调整的兼容项（没认出 → null）。 */
 export function rejectedParam(message: string, body: Record<string, unknown>): CompatKey | null {
   const m = message.toLowerCase();
   if (body.stream_options && /stream_options|include_usage/.test(m)) return 'streamOptions';
   if (body.response_format && /response_format|json_object|json_schema|response format/.test(m)) return 'responseFormat';
+  if (body.prompt_cache_key !== undefined && /prompt[._\s-]?cache[._\s-]?key/.test(m)) return 'promptCacheKey';
   if (body.temperature !== undefined && /temperature/.test(m)) return 'temperature';
   if (body.max_tokens !== undefined && /max_tokens/.test(m) && !/max_completion_tokens.*(not|unsupported)/.test(m)) return 'maxTokensParam';
   if (body.max_completion_tokens !== undefined && /max_completion_tokens/.test(m)) return 'maxTokensParam';
@@ -436,15 +443,16 @@ export function effectiveMaxTokens(requested: number | undefined, ep?: ResolvedE
 
 function buildBody(
   messages: Msg[],
-  o: { schemaName: string; jsonSchema?: unknown; maxTokens: number },
+  o: { schemaName: string; jsonSchema?: unknown; maxTokens: number; effort?: ReasoningEffort; promptCacheKey?: string },
   ep: ResolvedEndpoint,
   c: Compat,
 ): Record<string, unknown> {
   const body: Record<string, unknown> = { model: ep.model, messages };
   if (c.temperature && ep.temperature !== null) body.temperature = ep.temperature;
-  const effort = c.reasoningEffort ? resolveEffort(ep.reasoningEffort, c.rejectedEfforts) : 'auto';
+  const effort = c.reasoningEffort ? resolveEffort(o.effort ?? ep.reasoningEffort, c.rejectedEfforts) : 'auto';
   if (effort !== 'auto') body.reasoning_effort = effort;
   if (c.maxTokensParam !== 'none') body[c.maxTokensParam] = o.maxTokens;
+  if (c.promptCacheKey && o.promptCacheKey) body.prompt_cache_key = o.promptCacheKey;
   if (c.responseFormat) {
     if (ep.responseFormat === 'json_object') body.response_format = { type: 'json_object' };
     else if (ep.responseFormat === 'json_schema' && o.jsonSchema)
@@ -480,7 +488,7 @@ export const backoffMs = (attempt: number, retryAfter: number | null) =>
 async function rawCall(
   ctx: LlmCtx,
   messages: Msg[],
-  opts: { sessionId: string; schemaName: string; jsonSchema?: unknown; maxTokens?: number; role?: ModelRole },
+  opts: { sessionId: string; schemaName: string; jsonSchema?: unknown; maxTokens?: number; role?: ModelRole; effort?: ReasoningEffort; promptCacheKey?: string },
 ): Promise<string> {
   const ep = resolveModelEndpoint(opts.role ?? 'default');
   if (!ep) throw notConfiguredError(missingModelEnv());
@@ -601,12 +609,14 @@ export async function chatJson<S extends z.ZodTypeAny>(ctx: LlmCtx, o: JsonCallO
     }
   }
 
-  // 一轮对话中的网络重试、参数回退和 JSON 修复共用同一会话。
-  const sessionId = randomUUID();
+  // 一轮对话中的网络重试、参数回退和 JSON 修复共用同一会话。默认按“系统提示词 + 角色 + 模型”派生稳定键：
+  // 同一类任务（如规则绘图、出题、识图）跨次共用上游会话，公共系统提示词前缀可被 DeepSeek 等前缀缓存复用。
+  const sessionKey = o.sessionKey ?? 'wb_' + createHash('sha256').update(`${o.system}\n|${o.role ?? 'default'}|${epPreview?.model ?? ''}`).digest('hex').slice(0, 24);
+  const sessionId = sessionKey;
   let lastErrors: string[] = [];
   for (let attempt = 0; attempt < 2; attempt++) {
     ctx.onPhase?.(attempt ? 'repairing' : 'waiting');
-    const raw = await rawCall(ctx, messages, { sessionId, schemaName: o.schemaName, jsonSchema, maxTokens: o.maxTokens, role: o.role });
+    const raw = await rawCall(ctx, messages, { sessionId, schemaName: o.schemaName, jsonSchema, maxTokens: o.maxTokens, role: o.role, effort: o.effort, promptCacheKey: sessionKey });
     ctx.onPhase?.('checking');
     let errors: string[] = [];
     try {

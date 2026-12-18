@@ -66,6 +66,8 @@ export const config = {
     reasoningHeadroom: int('WEDUBOARD_AI_REASONING_HEADROOM', 0, 0),
     /** 思考强度：auto（默认，不发送）/ none / low / medium / high；上游拒绝该参数时自动回退为 auto */
     reasoningEffort: parseReasoningEffort(process.env.WEDUBOARD_AI_REASONING_EFFORT),
+    /** 无参考图的规则矢量图单次思考强度；默认 none（部分代理会落到 low），复杂题可改为 medium/high */
+    figureEffort: parseReasoningEffort(process.env.WEDUBOARD_FIGURE_EFFORT ?? 'none'),
     /** 截断时放大重试的天花板 */
     maxTokensCap: int('WEDUBOARD_AI_MAX_TOKENS_CAP', 32_000, 512),
     /** max_tokens（默认）/ max_completion_tokens（OpenAI o 系列等）/ none（不发送） */

@@ -3,7 +3,7 @@
 // 额度、速率、用量、超时、取消、幂等与识别/出题完全相同。
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { identify } from '../auth.js';
-import { aiRouteTimeoutMs } from '../config.js';
+import { aiRouteTimeoutMs, config } from '../config.js';
 import { ApiError } from '../errors.js';
 import { analyzeFigure, canExtendStem, figureAdditions, localFigure, parseFigureSpec, type FigureSpec, type FigureTiming } from '../figure/index.js';
 import { cancelJob, createJob, findByKey, finish, type Job } from '../jobs.js';
@@ -73,10 +73,13 @@ export function makeSketchValidator() {
 export async function generateRuleFigure(ctx: LlmCtx, body: FigureRequest | SketchRequest): Promise<FigureResult> {
   const sketch = 'image' in body;
   const image = sketch ? body.image : body.referenceImage;
+  const system = sketch ? sketchSystem(body.subject) : figureSystem(body.subject);
+  const effort = 'image' in body ? undefined : (body.effort ?? config.ai.figureEffort);
   const out = await chatJson(ctx, {
     role: image ? 'vision' : 'reasoning',
+    effort,
     image,
-    system: sketch ? sketchSystem(body.subject) : figureSystem(body.subject),
+    system,
     userText: sketch ? sketchUserText(body) : figureUserText(body),
     schema: figureOutputSchema,
     schemaName: 'figure_spec',
