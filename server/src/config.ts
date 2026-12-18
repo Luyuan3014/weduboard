@@ -27,6 +27,15 @@ function bool(name: string, def: boolean): boolean {
 
 export type ResponseFormatMode = 'json_schema' | 'json_object' | 'none';
 
+/** 思考强度（OpenAI 兼容参数 reasoning_effort）：auto = 不发送，由模型或网关决定；其余按从低到高排列，降级时向左走 */
+export type ReasoningEffort = 'auto' | 'none' | 'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'ultra';
+export const REASONING_EFFORTS = ['auto', 'none', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'] as const;
+
+export function parseReasoningEffort(raw: string | undefined): ReasoningEffort {
+  const v = (raw ?? '').trim().toLowerCase();
+  return (REASONING_EFFORTS as readonly string[]).includes(v) ? (v as ReasoningEffort) : 'auto';
+}
+
 const rf = str('WEDUBOARD_AI_RESPONSE_FORMAT', 'json_object') as ResponseFormatMode;
 
 /** WEDUBOARD_AI_TEMPERATURE：数字；none / omit / off / 空串以外的非数字 → 不发送 temperature（部分推理模型只接受默认值）。 */
@@ -55,6 +64,8 @@ export const config = {
     minTokens: int('WEDUBOARD_AI_MIN_TOKENS', 2000, 0),
     /** 推理余量：每次调用在上限之上再加这么多（推理模型建议 8000–16000；普通模型 0） */
     reasoningHeadroom: int('WEDUBOARD_AI_REASONING_HEADROOM', 0, 0),
+    /** 思考强度：auto（默认，不发送）/ none / low / medium / high；上游拒绝该参数时自动回退为 auto */
+    reasoningEffort: parseReasoningEffort(process.env.WEDUBOARD_AI_REASONING_EFFORT),
     /** 截断时放大重试的天花板 */
     maxTokensCap: int('WEDUBOARD_AI_MAX_TOKENS_CAP', 32_000, 512),
     /** max_tokens（默认）/ max_completion_tokens（OpenAI o 系列等）/ none（不发送） */

@@ -11,7 +11,7 @@ const srv = (p: string) => new URL(`../server/src/${p}`, import.meta.url).href;
 let n = 0;
 const ok = (name: string) => console.log(`✔ ${++n}. ${name}`);
 
-const { config, parseTemperature, aiRouteTimeoutMs } = await import(srv('config.ts'));
+const { config, parseTemperature, parseReasoningEffort, aiRouteTimeoutMs } = await import(srv('config.ts'));
 const L = await import(srv('llm.ts'));
 
 // ---------------- 假服务 ----------------
@@ -168,6 +168,17 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     case 'reject-stream':
       if (body.stream) return json(res, 400, { error: { message: 'stream mode is not supported for this model' } });
       return ok({ a: 15 });
+    case 'reject-reasoning-effort':
+      if (body.reasoning_effort !== undefined) return json(res, 400, { error: { message: "Unsupported parameter: 'reasoning_effort' is not supported with this model." } });
+      return ok({ a: 20 });
+    case 'effort-up-to-high':
+      if (typeof body.reasoning_effort === 'string' && ['xhigh', 'max', 'ultra'].includes(body.reasoning_effort))
+        return json(res, 400, { error: { message: `Invalid value: '${body.reasoning_effort}'. Supported values are: 'low', 'medium', 'high', 'none'.` } });
+      return ok({ a: 21 });
+    case 'effort-invalid-value-only':
+      if (body.reasoning_effort !== undefined)
+        return json(res, 400, { error: { message: `Invalid value: '${String(body.reasoning_effort)}'. Supported values are: 'low', 'medium', 'high'.` } });
+      return ok({ a: 22 });
     case 'ignore-stream':
       return full(res, [{ type: 'reasoning', text: '想' }, { type: 'text', text: '{"a":16}' }], 'stop', { reasoning_content: '…' });
     case 'nonstream-typed':
@@ -215,6 +226,7 @@ Object.assign(config.ai, {
   maxTokens: 1000,
   minTokens: 500,
   reasoningHeadroom: 0,
+  reasoningEffort: 'auto',
   maxTokensCap: 8000,
 });
 Object.assign(config.limits, { modelCallsPerCodeDaily: 1e6, modelCallsGlobalDaily: 1e6, tokensGlobalDaily: 1e9, requestsPerMinute: 1e6 });
@@ -463,6 +475,79 @@ try {
     L.resetLlmCompat();
     assert.equal(L.rejectedParam('something else', { temperature: 1 }), null);
     ok('参数回退：上游 400 拒绝 temperature / stream_options / response_format / max_tokens / stream 时去掉或换写法立即重试并记住；WEDUBOARD_AI_TEMPERATURE=none 不发送（0 仍合法）');
+  }
+
+  // ====================== 思考强度（reasoning_effort） ======================
+  {
+    assert.equal(parseReasoningEffort(' HIGH '), 'high');
+    assert.equal(parseReasoningEffort('none'), 'none');
+    assert.equal(parseReasoningEffort('xhigh'), 'xhigh');
+    assert.equal(parseReasoningEffort('max'), 'max');
+    assert.equal(parseReasoningEffort('ultra'), 'ultra');
+    assert.equal(parseReasoningEffort(''), 'auto');
+    assert.equal(parseReasoningEffort('bogus'), 'auto', '非法取值回退为 auto');
+    assert.equal(L.resolveEffort('ultra', []), 'ultra');
+    assert.equal(L.resolveEffort('ultra', ['ultra', 'max']), 'xhigh', '被拒档位向下一档降级');
+    assert.equal(L.resolveEffort('medium', ['ultra']), 'medium', '未被拒的低档位不受影响');
+    assert.equal(L.resolveEffort('low', ['low', 'none']), 'auto', '降到 auto 表示不发送');
+    assert.equal(L.isEffortParamRejection("Unsupported parameter: 'reasoning_effort' is not supported with this model."), true);
+    assert.equal(L.isEffortParamRejection("Invalid value: 'xhigh'. Supported values are: 'low', 'medium', 'high'."), false);
+    assert.equal(L.rejectedParam("Invalid value: 'ultra'. Supported values are: 'low', 'medium', 'high'.", { reasoning_effort: 'ultra' }), 'reasoningEffort', '不点名参数的取值报错也能识别');
+    config.ai.reasoningEffort = 'auto';
+    L.resetLlmCompat();
+    await call('default-ok');
+    assert.ok(!('reasoning_effort' in seen.at(-1)!.body), 'auto：不发送 reasoning_effort');
+
+    config.ai.reasoningEffort = 'high';
+    L.resetLlmCompat();
+    await call('default-ok');
+    assert.equal(seen.at(-1)!.body.reasoning_effort, 'high', '非 auto：发送 reasoning_effort');
+
+    config.ai.reasoningEffort = 'medium';
+    L.resetLlmCompat();
+    assert.deepEqual(await call('reject-reasoning-effort'), { a: 20 });
+    const rr = reqs('reject-reasoning-effort');
+    assert.equal(rr.length, 2, '上游拒绝 reasoning_effort → 去掉后立即重试');
+    assert.equal(rr[0].body.reasoning_effort, 'medium');
+    assert.ok(!('reasoning_effort' in rr[1].body));
+    assert.equal(L.llmCompat().reasoningEffort, false, '记住（本进程）');
+    config.ai.reasoningEffort = 'high';
+    await call('default-ok');
+    assert.ok(!('reasoning_effort' in seen.at(-1)!.body), '之后即使换强度也不再发送');
+    assert.equal(L.rejectedParam('something else', { reasoning_effort: 'high' }), null);
+
+    // 不支持高档位：ultra → max → xhigh → high 逐档降级，并记住被拒档位
+    config.ai.reasoningEffort = 'ultra';
+    L.resetLlmCompat();
+    assert.deepEqual(await call('effort-up-to-high'), { a: 21 });
+    const dh = reqs('effort-up-to-high');
+    assert.deepEqual(dh.map((r) => r.body.reasoning_effort), ['ultra', 'max', 'xhigh', 'high'], '逐档降级直到被接受');
+    assert.deepEqual(L.llmCompat().rejectedEfforts, ['ultra', 'max', 'xhigh']);
+    const beforeHigh = dh.length;
+    await call('effort-up-to-high');
+    assert.equal(reqs('effort-up-to-high').length, beforeHigh + 1, '记住之后直接使用可接受的最高档，不再重复试错');
+    assert.equal(reqs('effort-up-to-high').at(-1)!.body.reasoning_effort, 'high');
+    config.ai.reasoningEffort = 'low';
+    await call('effort-up-to-high');
+    assert.equal(reqs('effort-up-to-high').at(-1)!.body.reasoning_effort, 'low', '低于已拒绝档位的请求不受影响');
+    config.ai.reasoningEffort = 'xhigh';
+    await call('effort-up-to-high');
+    assert.equal(reqs('effort-up-to-high').at(-1)!.body.reasoning_effort, 'high', '被拒档位直接钳到下一档');
+
+    // 所有档位都不支持：一路降到 auto（不发送参数）并成功；之后直接不发送
+    config.ai.reasoningEffort = 'ultra';
+    L.resetLlmCompat();
+    assert.deepEqual(await call('effort-invalid-value-only'), { a: 22 });
+    const all = reqs('effort-invalid-value-only');
+    assert.deepEqual(all.map((r) => r.body.reasoning_effort), ['ultra', 'max', 'xhigh', 'high', 'medium', 'low', 'none', undefined]);
+    assert.equal(L.resolveEffort('ultra', L.llmCompat().rejectedEfforts), 'auto');
+    await call('effort-invalid-value-only');
+    assert.equal(reqs('effort-invalid-value-only').length, all.length + 1);
+    assert.ok(!('reasoning_effort' in reqs('effort-invalid-value-only').at(-1)!.body), '全部档位被拒后不再发送');
+
+    config.ai.reasoningEffort = 'auto';
+    L.resetLlmCompat();
+    ok('思考强度：auto 不发送；low…ultra 逐档发送；参数被拒时整体停用并记住；取值被拒时按 ultra→max→xhigh→high→medium→low→none→auto 逐档降级并记住');
   }
 
   // ====================== 非流式 ======================

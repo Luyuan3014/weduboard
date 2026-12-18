@@ -13,9 +13,10 @@
 //   我们自己取消（用户取消、浏览器断开、任务超时 → ctx.signal）时绝不重试，并且错误信息与上游取消区分开。
 // - 400/422 说某个参数不支持（temperature、response_format、stream_options、stream、max_tokens）：去掉 / 换掉该参数立即重试，
 //   并在本进程内记住（之后的调用不再发送）。WEDUBOARD_AI_TEMPERATURE=none 可直接不发 temperature。
+//   思考强度 reasoning_effort 被拒时逐档降级（ultra → max → xhigh → high → medium → low → none → auto），记住被拒档位。
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
-import { config, missingModelEnv } from './config.js';
+import { config, missingModelEnv, REASONING_EFFORTS, type ReasoningEffort } from './config.js';
 import { ApiError, notConfiguredError } from './errors.js';
 import { modelErrorMessage, openCodeHeaders, resolveModelEndpoint, trackTokenUsage, type TokenUsage, type ResolvedEndpoint } from './harness/modelRouter.js';
 import type { ModelRole } from './harness/store.js';
@@ -51,6 +52,10 @@ export interface JsonCallOptions<S extends z.ZodTypeAny> {
 // ---------------- 兼容性：本进程内记住上游不接受的参数 ----------------
 export interface Compat {
   temperature: boolean;
+  /** 上游是否接受 reasoning_effort 参数（整个参数被拒绝后置 false 并记住） */
+  reasoningEffort: boolean;
+  /** 已被上游拒绝的思考强度取值（本进程内记住，之后自动降级到更低一档） */
+  rejectedEfforts: ReasoningEffort[];
   responseFormat: boolean;
   streamOptions: boolean;
   stream: boolean;
@@ -62,6 +67,9 @@ const dbCompatByEndpoint = new Map<string, Compat>();
 function freshCompat(ep?: ResolvedEndpoint): Compat {
   return {
     temperature: (ep ? ep.temperature : config.ai.temperature) !== null,
+    // 各角色强度可不同，是否发送由 ep.reasoningEffort 决定；这里只记录上游是否拒绝过该参数
+    reasoningEffort: true,
+    rejectedEfforts: [],
     responseFormat: (ep ? ep.responseFormat : config.ai.responseFormat) !== 'none',
     streamOptions: config.ai.streamUsage,
     stream: config.ai.stream,
@@ -84,6 +92,21 @@ export function resetLlmCompat() {
   dbCompatByEndpoint.clear();
 }
 export const llmCompat = (): Readonly<Compat> => compat;
+
+/** 实际发送的思考强度：从请求档位开始，遇到被拒过的取值就向下一档降级；降到 auto 表示不发送该参数。 */
+export function resolveEffort(requested: ReasoningEffort, rejected: readonly ReasoningEffort[]): ReasoningEffort {
+  let i = (REASONING_EFFORTS as readonly string[]).indexOf(requested);
+  if (i <= 0) return requested;
+  while (i > 0 && rejected.includes(REASONING_EFFORTS[i])) i--;
+  return REASONING_EFFORTS[i];
+}
+
+const EFFORT_PARAM_REJECT_RE = /unsupported parameter|unknown (?:field|parameter|name)|unrecognized|extra fields|not permitted|additional properties/i;
+
+/** 上游是「整个 reasoning_effort 参数不认」还是「这个取值不认」：前者直接停用参数，后者逐档降级。 */
+export function isEffortParamRejection(message: string): boolean {
+  return EFFORT_PARAM_REJECT_RE.test(message);
+}
 
 // ---------------- 文本提取 ----------------
 /** content 可能是字符串或分段数组：拼接文本段，丢掉思考段（thinking / reasoning / redacted_thinking）与图片等。 */
@@ -379,8 +402,10 @@ function messagesHaveImage(messages: Msg[]): boolean {
   );
 }
 
+export type CompatKey = 'temperature' | 'reasoningEffort' | 'responseFormat' | 'streamOptions' | 'stream' | 'maxTokensParam';
+
 /** 上游说哪个参数不支持；返回已调整的兼容项（没认出 → null）。 */
-export function rejectedParam(message: string, body: Record<string, unknown>): keyof Compat | null {
+export function rejectedParam(message: string, body: Record<string, unknown>): CompatKey | null {
   const m = message.toLowerCase();
   if (body.stream_options && /stream_options|include_usage/.test(m)) return 'streamOptions';
   if (body.response_format && /response_format|json_object|json_schema|response format/.test(m)) return 'responseFormat';
@@ -388,13 +413,16 @@ export function rejectedParam(message: string, body: Record<string, unknown>): k
   if (body.max_tokens !== undefined && /max_tokens/.test(m) && !/max_completion_tokens.*(not|unsupported)/.test(m)) return 'maxTokensParam';
   if (body.max_completion_tokens !== undefined && /max_completion_tokens/.test(m)) return 'maxTokensParam';
   if (body.stream && /\bstream(ing)?\b/.test(m)) return 'stream';
+  // 有的网关报错只说取值非法（如 Invalid value: 'xhigh'. Supported values are...），不带参数名
+  if (body.reasoning_effort !== undefined && (/reasoning[._\s-]?effort|\beffort\b|思考强度|思考档位/.test(m) || /supported values|must be one of|allowed values|invalid (?:value|enum)/.test(m))) return 'reasoningEffort';
   return null;
 }
 
-function applyFallback(targetCompat: Compat, k: keyof Compat, body: Record<string, unknown>) {
+function applyFallback(targetCompat: Compat, k: CompatKey, body: Record<string, unknown>) {
   if (k === 'maxTokensParam') {
     targetCompat.maxTokensParam = body.max_tokens !== undefined ? 'max_completion_tokens' : 'max_tokens';
-  } else targetCompat[k] = false as never;
+  } else if (k === 'reasoningEffort') targetCompat.reasoningEffort = false;
+  else targetCompat[k] = false;
   console.warn(`[llm] 模型服务不接受参数「${k}」，本进程之后的调用不再发送 / 已改用兼容写法（${JSON.stringify(targetCompat)}）`);
 }
 
@@ -414,6 +442,8 @@ function buildBody(
 ): Record<string, unknown> {
   const body: Record<string, unknown> = { model: ep.model, messages };
   if (c.temperature && ep.temperature !== null) body.temperature = ep.temperature;
+  const effort = c.reasoningEffort ? resolveEffort(ep.reasoningEffort, c.rejectedEfforts) : 'auto';
+  if (effort !== 'auto') body.reasoning_effort = effort;
   if (c.maxTokensParam !== 'none') body[c.maxTokensParam] = o.maxTokens;
   if (c.responseFormat) {
     if (ep.responseFormat === 'json_object') body.response_format = { type: 'json_object' };
@@ -485,9 +515,20 @@ async function rawCall(
             400,
           );
         }
-        // 参数不被接受：去掉后立即重试（不计入失败次数），并记住
-        if (fallbacks < 4) {
+        // 参数不被接受：去掉后立即重试（不计入失败次数），并记住；思考强度按档位逐级降级（最多 7 级到 auto）
+        if (fallbacks < 8) {
           const k = rejectedParam(f.upstreamMessage, body);
+          if (k === 'reasoningEffort') {
+            const sent = body.reasoning_effort as ReasoningEffort;
+            if (isEffortParamRejection(f.upstreamMessage)) {
+              applyFallback(c, 'reasoningEffort', body);
+            } else if (!c.rejectedEfforts.includes(sent)) {
+              c.rejectedEfforts.push(sent);
+              console.warn(`[llm] 模型服务不支持思考强度「${sent}」，本进程内该模型之后自动降级到下一档（已拒绝：${c.rejectedEfforts.join('、')}）`);
+            }
+            fallbacks++;
+            continue;
+          }
           if (k) {
             applyFallback(c, k, body);
             fallbacks++;
