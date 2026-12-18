@@ -106,6 +106,28 @@ const mockServer = createServer(async (req: IncomingMessage, res: ServerResponse
       usage: { input_tokens: 11, output_tokens: 60, total_tokens: 71 },
     });
   }
+  if (req.method === 'POST' && url === '/v1/images/generations') {
+    let raw = '';
+    for await (const c of req) raw += c;
+    const body = JSON.parse(raw) as Record<string, unknown>;
+    imageHits.push({ path: url, body });
+    if ('watermark' in body) {
+      return writeJson(res, 400, {
+        error: { message: 'unsupported image field "watermark"; only text-to-image is implemented', type: 'invalid_request_error' },
+      });
+    }
+    if (body.response_format !== 'url') {
+      return writeJson(res, 400, {
+        error: { message: 'specify response_format=url; base64 conversion is not supported', type: 'invalid_request_error' },
+      });
+    }
+    if (String(body.prompt).includes('PERMISSION_DENIED_TEST')) {
+      return writeJson(res, 406, {
+        error: { message: 'Loomy image request rejected', type: 'invalid_request_error' },
+      });
+    }
+    return writeJson(res, 200, { data: [{ url: `http://127.0.0.1:${port}/mock-qwen.png` }] });
+  }
   if (req.method === 'POST' && url === '/v1/chat/completions') {
     let raw = '';
     for await (const c of req) raw += c;
@@ -684,6 +706,7 @@ try {
     assert.equal(imageHits.length, 1);
     assert.equal(imageHits[0].path, '/api/v3/images/generations');
     assert.equal(imageHits[0].body.size, '2304x1728');
+    assert.equal(imageHits[0].body.response_format, 'url');
     assert.equal(imageHits[0].body.watermark, false);
     assert.equal(imageHits[0].body.image, referenceImage);
     assert.match(imageHits[0].body.prompt, /参考父图/);
@@ -747,6 +770,103 @@ try {
     assert.deepEqual(await usage(1), today);
     ok('Token 单位、分模型单价保存与恢复、未上报明细和费用计算');
 
+  }
+
+  {
+    const providerId = 'prov_lm_seedream';
+    const put = await app.inject({
+      method: 'PUT', url: '/api/settings/models/providers',
+      payload: {
+        id: providerId, name: 'EasyCLIProxyAPI', baseUrl: baseV1, apiKey: 'sk-test',
+        models: ['lm/doubao-seedream-5-lite', 'doubao-seedream-5-0-pro'],
+      },
+    });
+    assert.equal(put.statusCode, 200);
+    await app.inject({
+      method: 'PUT', url: '/api/settings/models/routing',
+      payload: { ...put.json().routing, imageSlot: { providerId, model: 'lm/doubao-seedream-5-lite' } },
+    });
+    imageHits.length = 0;
+    await assert.rejects(
+      generateFigureWithImageModel(
+        { identity: 'harness-test', signal: AbortSignal.timeout(5000) },
+        {
+          target: 'stem',
+          referenceImage,
+          referenceKind: 'parent',
+          subject: '物理',
+          grade: '八年级',
+          question: { type: '解答', stem: '画出斜面上木块受力示意图。', options: [], answer: '', explanation: '' },
+          figureConditions: '',
+          instruction: '',
+          aspect: '4:3',
+        },
+      ),
+      /不支持参考图/,
+    );
+    assert.equal(imageHits.length, 0);
+
+    const fig = await generateFigureWithImageModel(
+      { identity: 'harness-test', signal: AbortSignal.timeout(5000) },
+      {
+        target: 'stem',
+        subject: '物理',
+        grade: '八年级',
+        question: { type: '解答', stem: '画出斜面上木块受力示意图。', options: [], answer: '', explanation: '' },
+        figureConditions: '',
+        instruction: '',
+        aspect: '4:3',
+      },
+    );
+    assert.ok(fig.imageDataUrl.startsWith('data:image/png;base64,'));
+    assert.equal(imageHits.length, 1);
+    assert.equal(imageHits[0].path, '/v1/images/generations');
+    assert.equal(imageHits[0].body.response_format, 'url');
+    assert.equal(imageHits[0].body.size, '2304x1728');
+    assert.equal('watermark' in imageHits[0].body, false);
+    ok('Loomy 代理的 Seedream 模型直接以原尺寸、response_format=url 且不带 watermark 发起文生图并下载远程图片');
+
+    await assert.rejects(
+      generateFigureWithImageModel(
+        { identity: 'harness-test', signal: AbortSignal.timeout(5000) },
+        {
+          target: 'stem',
+          subject: '物理',
+          grade: '八年级',
+          question: { type: '解答', stem: '画出斜面上木块受力示意图。', options: [], answer: '', explanation: '' },
+          figureConditions: '',
+          instruction: 'PERMISSION_DENIED_TEST',
+          aspect: '4:3',
+        },
+      ),
+      /当前 Loomy 账号暂不支持图片生成/,
+    );
+    ok('Loomy 代理的 406 账号权限错误转为明确可操作提示');
+
+    await app.inject({
+      method: 'PUT', url: '/api/settings/models/routing',
+      payload: { ...put.json().routing, imageSlot: { providerId, model: 'doubao-seedream-5-0-pro' } },
+    });
+    imageHits.length = 0;
+    const proxyFig = await generateFigureWithImageModel(
+      { identity: 'harness-test', signal: AbortSignal.timeout(5000) },
+      {
+        target: 'stem',
+        subject: '物理',
+        grade: '八年级',
+        question: { type: '解答', stem: '画出斜面上木块受力示意图。', options: [], answer: '', explanation: '' },
+        figureConditions: '',
+        instruction: '',
+        aspect: '4:3',
+      },
+    );
+    assert.ok(proxyFig.imageDataUrl.startsWith('data:image/png;base64,'));
+    assert.equal(imageHits.length, 2);
+    assert.equal('watermark' in imageHits[0].body, true);
+    assert.equal('watermark' in imageHits[1].body, false);
+    assert.equal(imageHits[1].body.response_format, 'url');
+    assert.equal(imageHits[1].body.size, '2304x1728');
+    ok('其他 Seedream 兼容代理拒绝 watermark 时，保留原尺寸和 response_format=url 重试');
   }
 
   {

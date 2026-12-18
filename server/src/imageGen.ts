@@ -26,6 +26,7 @@ const DASHSCOPE_IMAGE_MODEL_RE = /(?:^|\/)(?:qwen-image|wan\d+\.\d+-(?:t2i|image
 const SEEDREAM_HIRES_RE = /seedream[-_]?[45]/i;
 const SEEDREAM_ANY_RE = /seedream/i;
 const VOLC_HOST_RE = /^https?:\/\/[^/]*(?:volces\.com|bytepluses\.com)(?:\/|$)/i;
+const LOOMY_MODEL_RE = /^lm\//i;
 
 const promptDraftSchema = z.object({
   prompt: z.string().trim().min(4).max(1600),
@@ -168,6 +169,13 @@ async function fetchRemoteImageAsDataUrl(url: string, signal: AbortSignal): Prom
   const ct = (res.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
   const mime = ct.startsWith('image/') ? ct : detectImageMimeFromB64(buf.subarray(0, 12).toString('base64'));
   return `data:${mime};base64,${buf.toString('base64')}`;
+}
+
+function describeImageFailure(res: { status: number; detail: string }): string {
+  if (res.status === 406 && /Loomy image request rejected/i.test(res.detail)) {
+    return '当前 Loomy 账号暂不支持图片生成，请先在 Loomy 客户端确认账号已开通生图权限，或改用其他生图服务。';
+  }
+  return res.detail;
 }
 
 async function extractImageFromChatResponse(data: unknown, signal: AbortSignal): Promise<string | null> {
@@ -328,6 +336,7 @@ async function callImagesGenerations(
   const omitResponseFormat = /gpt-image/i.test(ep.model);
   const isSeedream = SEEDREAM_ANY_RE.test(ep.model) || VOLC_HOST_RE.test(ep.baseUrl);
   const isSeedreamHiRes = SEEDREAM_HIRES_RE.test(ep.model);
+  const isLoomyProxy = LOOMY_MODEL_RE.test(ep.model);
 
   const attempt = async (size: string, includeResponseFormat: boolean, includeWatermarkOff: boolean) => {
     const payload: Record<string, unknown> = {
@@ -337,7 +346,7 @@ async function callImagesGenerations(
       size,
     };
     if (referenceImage) payload.image = referenceImage;
-    if (includeResponseFormat) payload.response_format = 'b64_json';
+    if (includeResponseFormat) payload.response_format = isSeedream ? 'url' : 'b64_json';
     if (includeWatermarkOff) payload.watermark = false;
     let res: Response;
     if (referenceImage && /gpt-image/i.test(ep.model)) {
@@ -378,8 +387,14 @@ async function callImagesGenerations(
     return { ok: false as const, status: 502, detail: '生图接口未返回图片数据（缺少 b64_json 或 url）。' };
   };
 
-  let first = await attempt(primarySize, !omitResponseFormat, isSeedream);
+  let first = await attempt(primarySize, !omitResponseFormat, isSeedream && !isLoomyProxy);
   if (first.ok) return first;
+
+  // 部分 OpenAI 兼容代理只接受文本生图字段，先去掉 watermark 后保留原尺寸与 response_format 重试
+  if (first.status === 400 && isSeedream && /watermark/i.test(first.detail) && /unsupported|not support|unknown|extra/i.test(first.detail)) {
+    first = await attempt(primarySize, true, false);
+    if (first.ok) return first;
+  }
 
   // 若服务端不接受 response_format / watermark 或不支持当前尺寸，自动降级为最小兼容载荷重试一次
   const fallbackSize = isSeedreamHiRes ? '2K' : '1024x1024';
@@ -390,7 +405,7 @@ async function callImagesGenerations(
       isSeedream ||
       primarySize !== fallbackSize)
   ) {
-    first = await attempt(fallbackSize, false, false);
+    first = await attempt(fallbackSize, isSeedream, false);
   }
   return first;
 }
@@ -410,10 +425,13 @@ export async function generateFigureWithImageModel(
 
   // 不支持图生图时，在调用提示词模型或计费前退出，不能丢弃参考图继续文生图。
   if (body.referenceImage) {
-    const canReference = isDashScopeNativeImage(ep)
-      ? /qwen-image-(?:[23]\.|edit)/i.test(ep.model)
-      : CHAT_IMAGE_MODEL_RE.test(ep.model) || /gpt-image/i.test(ep.model) ||
-        SEEDREAM_HIRES_RE.test(ep.model) || (VOLC_HOST_RE.test(ep.baseUrl) && /^ep-/.test(ep.model));
+    // Loomy 的 lm/ 生图代理只实现文生图，不接受参考图字段。
+    const canReference = !LOOMY_MODEL_RE.test(ep.model) && (
+      isDashScopeNativeImage(ep)
+        ? /qwen-image-(?:[23]\.|edit)/i.test(ep.model)
+        : CHAT_IMAGE_MODEL_RE.test(ep.model) || /gpt-image/i.test(ep.model) ||
+          SEEDREAM_HIRES_RE.test(ep.model) || (VOLC_HOST_RE.test(ep.baseUrl) && /^ep-/.test(ep.model))
+    );
     if (!canReference)
       throw new ApiError('BAD_REQUEST', '该生图接口暂不支持参考图。请切换到规则矢量图、选用支持参考图的模型，或取消使用参考图。', 400);
   }
@@ -495,7 +513,7 @@ async function requestImage(ep: ResolvedEndpoint, prompt: string, summary: strin
 
   throw new ApiError(
     'MODEL_UPSTREAM_ERROR',
-    `生图模型调用失败（HTTP ${imgRes.status}${imgRes.detail ? `：${imgRes.detail}` : ''}）`,
+    `生图模型调用失败（HTTP ${imgRes.status}${imgRes.detail ? `：${describeImageFailure(imgRes)}` : ''}）`,
     502,
   );
 }
