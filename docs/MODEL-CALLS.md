@@ -35,6 +35,12 @@
 - **参数兼容**：
   - 上游 400 / 422 说不支持 `temperature`、`response_format`、`stream_options`、`stream`、`max_tokens` 时，去掉该参数（或改用 `max_completion_tokens`、非流式）立即重试，并在本进程内记住。
   - 也可以直接配置：`WEDUBOARD_AI_TEMPERATURE=none`，`WEDUBOARD_AI_MAX_TOKENS_PARAM=max_completion_tokens`。
+- **思考强度（`reasoning_effort`）**：
+  - 取值 `auto`（默认，不发送该参数，由模型或网关决定）/ `none` / `low` / `medium` / `high` / `xhigh` / `max` / `ultra`。请求体里的字段名是 OpenAI 兼容的 `reasoning_effort`。
+  - 供应商级默认：在「设置 → 模型与路由 → 编辑模型服务 → 思考强度」里选择；`.env` 模式用 `WEDUBOARD_AI_REASONING_EFFORT` 兜底。
+  - 角色级覆盖：角色分工表每一行可单独选择思考强度（如命题 `high`、验算 `low`、识图 `low`）；选择「跟随模型默认」时沿用该供应商的设置，显式选择「自动（不发送）」可覆盖供应商默认。优先级：角色覆盖 → 供应商默认 → 环境变量 → `auto`。
+  - 自动降级：上游 400 / 422 表示不支持所选档位（如 `Invalid value: 'xhigh'. Supported values are...`）时，按 `ultra → max → xhigh → high → medium → low → none → auto` 逐档降级并立即重试，直到被接受；被拒档位在本进程内记住，后续请求直接使用可接受的最高档，不再重复试错。若网关表示整个 `reasoning_effort` 参数都不认（如 `Unknown field` / `Unsupported parameter`），直接停用该参数；降到 `auto` 表示不发送。保存模型设置后重置记忆、重新探测。
+  - 思考强度只控制思考深度；`WEDUBOARD_AI_REASONING_HEADROOM` 仍是输出上限的额外余量（思考也计入 `max_tokens`），高强度时建议保留足够余量。
 - **路由 / 任务上限**：`aiRouteTimeoutMs()` = max(`WEDUBOARD_JOB_TIMEOUT_MS`，2 × 单次上限 + 30 秒)。识别、生图、手绘转图、补全知识点和出题任务都按它执行，不会在模型还没超时前被路由砍断；配置偏小时启动日志会提示。
 - **前端**：AI 请求（出题 SSE、识别、生图）不设自己的超时；出题 SSE 每 15 秒有心跳。浏览器断开时服务端立即中止上游调用。
 - **反向代理**：前面有 nginx 等时，`proxy_read_timeout` 需不小于任务上限，并关闭缓冲（`proxy_buffering off`，出题流式事件才能及时到达）。

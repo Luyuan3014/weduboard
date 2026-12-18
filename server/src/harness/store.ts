@@ -1,15 +1,19 @@
 // Harness 持久化仓库：封装 v12 新增的多模型供应商、三槽位路由、教学进度护栏卡、运行轨迹与自定义教研技能。
 import { randomBytes } from 'node:crypto';
-import type { ResponseFormatMode } from '../config.js';
+import { REASONING_EFFORTS, type ReasoningEffort, type ResponseFormatMode } from '../config.js';
 import type { Repo } from '../storage/repo.js';
 import { decryptSecret, encryptSecret, maskApiKey, resolveMasterKey } from './crypto.js';
 
 export type ModelRole = 'default' | 'vision' | 'reasoning' | 'fast' | 'image';
+export type EffortRole = Exclude<ModelRole, 'image'>;
+/** 各角色对思考强度的覆盖；未出现的角色沿用供应商默认，auto 表示显式不发送 */
+export type RoleEffortConfig = Partial<Record<EffortRole, ReasoningEffort>>;
 
 export interface ProviderExtra {
   temperature?: number | null;
   maxTokens?: number;
   reasoningHeadroom?: number;
+  reasoningEffort?: ReasoningEffort;
   responseFormat?: ResponseFormatMode;
 }
 
@@ -42,6 +46,8 @@ export interface AiRoutingConfig {
   fastSlot: SlotBinding | null;
   /** 可选：专用 AI 生图模型槽位（不回退到文本主模型） */
   imageSlot: SlotBinding | null;
+  /** 各角色思考强度覆盖（优先级高于供应商默认；未设置的角色沿用供应商默认） */
+  roleEffort: RoleEffortConfig;
   /** null 表示沿用环境变量默认；boolean 表示界面显式开关独立盲算自检 */
   selfCheck: boolean | null;
 }
@@ -105,6 +111,7 @@ const DEFAULT_ROUTING: AiRoutingConfig = {
   reasoningSlot: null,
   fastSlot: null,
   imageSlot: null,
+  roleEffort: {},
   selfCheck: null,
 };
 
@@ -126,6 +133,16 @@ function parseSlot(raw: unknown): SlotBinding | null {
   const p = String((raw as { providerId?: unknown }).providerId ?? '').trim();
   const m = String((raw as { model?: unknown }).model ?? '').trim();
   return p && m ? { providerId: p, model: m } : null;
+}
+
+function parseRoleEffort(raw: unknown): RoleEffortConfig {
+  const out: RoleEffortConfig = {};
+  if (!raw || typeof raw !== 'object') return out;
+  for (const role of ['default', 'vision', 'reasoning', 'fast'] as const) {
+    const v = (raw as Record<string, unknown>)[role];
+    if (typeof v === 'string' && (REASONING_EFFORTS as readonly string[]).includes(v)) out[role] = v as ReasoningEffort;
+  }
+  return out;
 }
 
 export class HarnessStore {
@@ -381,6 +398,7 @@ export class HarnessStore {
           reasoningSlot: clean(cur.reasoningSlot),
           fastSlot: clean(cur.fastSlot),
           imageSlot: clean(cur.imageSlot),
+          roleEffort: cur.roleEffort,
           selfCheck: cur.selfCheck,
         });
       }
@@ -397,6 +415,7 @@ export class HarnessStore {
       reasoningSlot: parseSlot(raw.reasoningSlot),
       fastSlot: parseSlot(raw.fastSlot),
       imageSlot: parseSlot(raw.imageSlot),
+      roleEffort: parseRoleEffort(raw.roleEffort),
       selfCheck: typeof raw.selfCheck === 'boolean' ? raw.selfCheck : null,
     };
   }
@@ -408,6 +427,7 @@ export class HarnessStore {
       reasoningSlot: parseSlot(cfg.reasoningSlot),
       fastSlot: parseSlot(cfg.fastSlot),
       imageSlot: parseSlot(cfg.imageSlot),
+      roleEffort: parseRoleEffort(cfg.roleEffort),
       selfCheck: typeof cfg.selfCheck === 'boolean' ? cfg.selfCheck : null,
     };
     this.db

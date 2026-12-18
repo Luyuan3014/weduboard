@@ -29,7 +29,7 @@ const { buildApp } = await import(srv('app.ts'));
 const { generateFigureWithImageModel } = await import(srv('imageGen.ts'));
 
 // ---------------- 本机假多模型网关 + 假 Ollama ----------------
-const modelHits: { model: string; auth: string; system: string; user: string }[] = [];
+const modelHits: { model: string; auth: string; system: string; user: string; reasoningEffort?: unknown }[] = [];
 const imageHits: { path: string; body: Record<string, unknown> }[] = [];
 const TINY_PNG_B64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
 let genAttempt = 0;
@@ -134,6 +134,7 @@ const mockServer = createServer(async (req: IncomingMessage, res: ServerResponse
     const body = JSON.parse(raw) as {
       model: string;
       messages: { role: string; content: unknown }[];
+      reasoning_effort?: unknown;
     };
     const sys = String(body.messages.find((m) => m.role === 'system')?.content ?? '');
     const usrRaw = body.messages[body.messages.length - 1]?.content;
@@ -143,6 +144,7 @@ const mockServer = createServer(async (req: IncomingMessage, res: ServerResponse
       auth: String(req.headers.authorization ?? ''),
       system: sys,
       user: usr,
+      reasoningEffort: body.reasoning_effort,
     });
 
     // 1. 连通性探测
@@ -393,6 +395,57 @@ try {
     assert.equal(modelHits[0]?.model, 'vis-model', '识别请求精准走 Vision 槽位模型');
     assert.equal(modelHits[0]?.auth, 'Bearer sk-live-abcdef1234', '解密后的真实密钥正确送达上游');
     ok('板书识别自动路由至 Vision 槽位并携带解密密钥');
+  }
+
+  // 3.5 思考强度：角色覆盖（含显式 auto）→ 供应商默认 → 环境变量；请求体按角色携带 reasoning_effort
+  {
+    const { z } = await import('zod');
+    const { chatJson } = await import(srv('llm.ts'));
+    const { resolveModelEndpoint } = await import(srv('harness/modelRouter.ts'));
+    const putExtra = await app.inject({
+      method: 'PUT',
+      url: '/api/settings/models/providers',
+      payload: { id: 'prov_test', name: '本地测试网关(已改名)', baseUrl: baseV1, models: ['reason-model', 'vis-model', 'fast-verifier'], extra: { reasoningEffort: 'low' } },
+    });
+    assert.equal(putExtra.statusCode, 200);
+    assert.equal(resolveModelEndpoint('default')?.reasoningEffort, 'low', '供应商默认生效');
+    const putRole = await app.inject({
+      method: 'PUT',
+      url: '/api/settings/models/routing',
+      payload: {
+        defaultSlot: { providerId: 'prov_test', model: 'reason-model' },
+        visionSlot: { providerId: 'prov_test', model: 'vis-model' },
+        reasoningSlot: { providerId: 'prov_test', model: 'reason-model' },
+        fastSlot: { providerId: 'prov_test', model: 'fast-verifier' },
+        roleEffort: { reasoning: 'high', fast: 'auto' },
+        selfCheck: true,
+      },
+    });
+    assert.equal(putRole.statusCode, 200);
+    const ms = (await app.inject({ method: 'GET', url: '/api/settings/models' })).json();
+    assert.equal(ms.resolved.reasoning.reasoningEffort, 'high', '角色覆盖优先于供应商默认');
+    assert.equal(ms.resolved.fast.reasoningEffort, 'auto', '角色显式 auto 覆盖供应商默认');
+    assert.equal(ms.resolved.vision.reasoningEffort, 'low', '未覆盖角色沿用供应商默认');
+    assert.equal(ms.resolved.default.reasoningEffort, 'low');
+
+    const ctx = { identity: 'harness-test', signal: AbortSignal.timeout(5000) };
+    const schema = z.object({}).passthrough();
+    modelHits.length = 0;
+    await chatJson(ctx, { role: 'reasoning', system: '【spec 结构】', userText: '画图', schema, schemaName: 't' });
+    assert.equal(modelHits.at(-1)?.reasoningEffort, 'high', 'reasoning 角色请求带 reasoning_effort=high');
+    assert.equal(modelHits.at(-1)?.model, 'reason-model');
+    await chatJson(ctx, { role: 'fast', system: 's', userText: '<verify_input>', schema, schemaName: 't' });
+    assert.equal(modelHits.at(-1)?.reasoningEffort, undefined, 'fast 角色显式 auto：不发送 reasoning_effort');
+    assert.equal(modelHits.at(-1)?.model, 'fast-verifier');
+    await chatJson(ctx, { role: 'vision', system: '【spec 结构】', userText: '画图', schema, schemaName: 't' });
+    assert.equal(modelHits.at(-1)?.reasoningEffort, 'low', 'vision 角色沿用供应商默认 low');
+
+    // 清空角色覆盖回到供应商默认；恢复默认强度配置，避免影响后续用例
+    await app.inject({ method: 'PUT', url: '/api/settings/models/routing', payload: { ...putRole.json().routing, roleEffort: {} } });
+    assert.equal(resolveModelEndpoint('reasoning')?.reasoningEffort, 'low');
+    await app.inject({ method: 'PUT', url: '/api/settings/models/providers', payload: { id: 'prov_test', name: '本地测试网关(已改名)', baseUrl: baseV1, models: ['reason-model', 'vis-model', 'fast-verifier'], extra: {} } });
+    assert.equal(resolveModelEndpoint('reasoning')?.reasoningEffort, 'auto');
+    ok('思考强度：供应商默认、角色覆盖（含显式 auto 不发送）与请求体 reasoning_effort 均按优先级生效');
   }
 
   const referenceImage = `data:image/png;base64,${TINY_PNG_B64}`;

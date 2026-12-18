@@ -5,7 +5,7 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { authRequired, identify } from '../auth.js';
-import { config, missingModelEnv } from '../config.js';
+import { config, missingModelEnv, REASONING_EFFORTS } from '../config.js';
 import { ApiError } from '../errors.js';
 import { maskApiKey } from '../harness/crypto.js';
 import {
@@ -35,6 +35,8 @@ function assertSettingsAuthorized(req: FastifyRequest, hasDesktopToken: boolean)
   return identity;
 }
 
+const reasoningEffortSchema = z.enum(REASONING_EFFORTS);
+
 const providerUpsertSchema = z.object({
   id: z.string().max(80).optional(),
   name: z.string().min(1).max(60),
@@ -51,6 +53,7 @@ const providerUpsertSchema = z.object({
       temperature: z.number().min(0).max(2).nullable().optional(),
       maxTokens: z.number().int().min(256).max(64000).optional(),
       reasoningHeadroom: z.number().int().min(0).max(32000).optional(),
+      reasoningEffort: reasoningEffortSchema.optional(),
       responseFormat: z.enum(['json_schema', 'json_object', 'none']).optional(),
     })
     .optional(),
@@ -69,6 +72,15 @@ const routingSchema = z.object({
   reasoningSlot: slotSchema.optional().default(null),
   fastSlot: slotSchema.optional().default(null),
   imageSlot: slotSchema.optional().default(null),
+  roleEffort: z
+    .object({
+      default: reasoningEffortSchema.optional(),
+      vision: reasoningEffortSchema.optional(),
+      reasoning: reasoningEffortSchema.optional(),
+      fast: reasoningEffortSchema.optional(),
+    })
+    .optional()
+    .default({}),
   selfCheck: z.boolean().nullable().optional().default(null),
 });
 
@@ -270,5 +282,6 @@ function summarizeEndpoint(ep: ReturnType<typeof resolveModelEndpoint>) {
     providerId: ep.providerId,
     providerName: ep.providerName,
     model: ep.model,
+    reasoningEffort: ep.reasoningEffort,
   };
 }

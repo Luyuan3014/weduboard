@@ -3,7 +3,7 @@
 // - 优先解析客户端在 SQLite 中保存的供应商与槽位路由，未配置时 100% 无缝回退到 WEDUBOARD_AI_* 环境变量；
 // - 支持本地 Ollama（127.0.0.1:11434）与通用 OpenAI 兼容 /models 接口的模型列表探测及连通性测试。
 import { randomUUID } from 'node:crypto';
-import { config, missingModelEnv, type ResponseFormatMode } from '../config.js';
+import { config, missingModelEnv, type ReasoningEffort, type ResponseFormatMode } from '../config.js';
 import type { HarnessStore, ModelRole, SlotBinding } from './store.js';
 
 export function openCodeHeaders(baseUrl: string, sessionId?: string): Record<string, string> {
@@ -205,6 +205,7 @@ export interface ResolvedEndpoint {
   temperature: number | null;
   maxTokens: number;
   reasoningHeadroom: number;
+  reasoningEffort: ReasoningEffort;
   responseFormat: ResponseFormatMode;
 }
 
@@ -257,7 +258,7 @@ export function trackTokenUsage(
   return { input: input ?? 0, output: output ?? 0, cachedInput };
 }
 
-function resolveFromSlot(store: HarnessStore, slot: SlotBinding | null): ResolvedEndpoint | null {
+function resolveFromSlot(store: HarnessStore, slot: SlotBinding | null, effort?: ReasoningEffort): ResolvedEndpoint | null {
   if (!slot) return null;
   const prov = store.getProviderSecret(slot.providerId);
   if (!prov) return null;
@@ -274,6 +275,7 @@ function resolveFromSlot(store: HarnessStore, slot: SlotBinding | null): Resolve
     temperature: prov.extra.temperature !== undefined ? prov.extra.temperature : config.ai.temperature,
     maxTokens: prov.extra.maxTokens ?? config.ai.maxTokens,
     reasoningHeadroom: prov.extra.reasoningHeadroom ?? config.ai.reasoningHeadroom,
+    reasoningEffort: effort ?? prov.extra.reasoningEffort ?? config.ai.reasoningEffort,
     responseFormat: prov.extra.responseFormat ?? config.ai.responseFormat,
   };
 }
@@ -284,8 +286,10 @@ export function resolveModelEndpoint(role: ModelRole = 'default', store: Harness
     if (!store) return null;
     return resolveFromSlot(store, store.getRouting().imageSlot);
   }
-  if (store) {
-    const routing = store.getRouting();
+  const routing = store ? store.getRouting() : null;
+  if (store && routing) {
+    // 角色覆盖（含显式 auto）→ 供应商默认 → 环境变量
+    const effort = routing.roleEffort[role];
     const candidates: (SlotBinding | null)[] =
       role === 'vision'
         ? [routing.visionSlot, routing.defaultSlot]
@@ -296,7 +300,7 @@ export function resolveModelEndpoint(role: ModelRole = 'default', store: Harness
             : [routing.defaultSlot];
 
     for (const c of candidates) {
-      const hit = resolveFromSlot(store, c);
+      const hit = resolveFromSlot(store, c, effort);
       if (hit) return hit;
     }
 
@@ -304,7 +308,7 @@ export function resolveModelEndpoint(role: ModelRole = 'default', store: Harness
     for (const p of store.listProviders()) {
       const chatModel = p.models.find((m) => !isLikelyImageOnlyModel(m));
       if (chatModel && (p.hasKey || p.allowEmptyKey)) {
-        const hit = resolveFromSlot(store, { providerId: p.id, model: chatModel });
+        const hit = resolveFromSlot(store, { providerId: p.id, model: chatModel }, effort);
         if (hit) return hit;
       }
     }
@@ -323,6 +327,7 @@ export function resolveModelEndpoint(role: ModelRole = 'default', store: Harness
       temperature: config.ai.temperature,
       maxTokens: config.ai.maxTokens,
       reasoningHeadroom: config.ai.reasoningHeadroom,
+      reasoningEffort: routing?.roleEffort[role] ?? config.ai.reasoningEffort,
       responseFormat: config.ai.responseFormat,
     };
   }
