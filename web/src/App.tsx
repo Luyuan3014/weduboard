@@ -40,6 +40,7 @@ import { bankImportProgressPct, bankImportStore, useBankImport } from './bank/im
 import { KnowledgeDrawer } from './knowledge/KnowledgeDrawer';
 import { KnowledgeGraphModal } from './knowledge/KnowledgeGraphModal';
 import { FigureStudio } from './figures/ai/FigureStudio';
+import { FigureViewerHost } from './figures/FigureViewer';
 import { ComposeDialog } from './ai/ComposeDialog';
 import { MultiSelBar } from './cards/MultiSelBar';
 import { RevealOverlay } from './fx/RevealOverlay';
@@ -1052,6 +1053,7 @@ export function App() {
         notify={notify}
       />
       <RevealOverlay env={env} />
+      <FigureViewerHost />
       <ChoiceHost />
       <ModelErrorHost notify={notify} />
       <ContextMenuHost />

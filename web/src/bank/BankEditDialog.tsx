@@ -109,7 +109,7 @@ export function BankEditDialog({
 
   useEffect(() => {
     const k = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !document.querySelector('.ui-menu') && !document.querySelector('.harness-modal')) {
+      if (e.key === 'Escape' && !document.querySelector('.ui-menu, .fig-viewer-backdrop') && !document.querySelector('.harness-modal')) {
         e.stopImmediatePropagation();
         abortRef.current?.abort();
         onClose();

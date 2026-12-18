@@ -212,7 +212,7 @@ export const QuestionCardView = memo(function QuestionCardView({
       <div>
         <span className="q-k">解析</span>
         <MathText text={q.explanation} />
-        <ExplanationFigureView fig={q.explanationFigure} />
+        <ExplanationFigureView fig={q.explanationFigure} stemSpec={q.figure?.image?.ai?.spec} />
       </div>
     </div>
   );

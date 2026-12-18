@@ -90,7 +90,7 @@ export function TreePanel({ focusId, onFocus, onBranch, onEdit, aiReady }: Props
               <Badges c={focus} />
             </div>
             <MathText className="q-stem" text={focus.question.stem} />
-            {focus.question.figure?.image && <FigureImage assetId={focus.question.figure.image.assetId} width={focus.question.figure.image.width} height={focus.question.figure.image.height} maxH={140} />}
+            {focus.question.figure?.image && <FigureImage assetId={focus.question.figure.image.assetId} width={focus.question.figure.image.width} height={focus.question.figure.image.height} maxH={140} ai={focus.question.figure.image.ai} clickToZoom />}
             {extra ? <p className="muted small">生成时的额外要求：{extra}</p> : null}
             {from && (
               <p className="muted small">

@@ -66,7 +66,7 @@ export function BranchCustom({ cardId, aiReady, notify }: { cardId: string; aiRe
                 ))}
               </ol>
             )}
-            {img && <FigureImage assetId={img.assetId} width={img.width} height={img.height} maxH={140} />}
+            {img && <FigureImage assetId={img.assetId} width={img.width} height={img.height} maxH={140} ai={img.ai} clickToZoom />}
           </div>
           {siblings >= MANY_CHILDREN && <p className="muted small">这道题已经有 {siblings} 道子题，可考虑从某道子题继续分叉。</p>}
         </section>

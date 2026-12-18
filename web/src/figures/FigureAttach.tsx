@@ -303,7 +303,7 @@ export function FigureAttach({ card, blockedReason, notify, aiReady = { ok: fals
         <div className="fig-pick-grid">
           {images.map((el) => (
             <button key={el.id} className="fig-pick-item" onClick={() => void startImageCrop(mode.target, el)}>
-              <FigureImage assetId={el.assetId} width={el.naturalW} height={el.naturalH} maxH={90} label="插图" />
+              <FigureImage assetId={el.assetId} width={el.naturalW} height={el.naturalH} maxH={90} label="插图" zoomable={false} />
             </button>
           ))}
         </div>
@@ -321,7 +321,7 @@ export function FigureAttach({ card, blockedReason, notify, aiReady = { ok: fals
           这道题是 AI 生成的变式，题设可能与原图不一致。请对照题干判断（只看题干写明的条件，手绘图上「看起来」的关系不算）：
         </div>
         <div className="fig-reuse-preview">
-          {p.kind === 'parent' ? <FigureImage assetId={p.ref.assetId} width={p.ref.width} height={p.ref.height} maxH={160} /> : <CanvasPreview canvas={p.canvas} />}
+          {p.kind === 'parent' ? <FigureImage assetId={p.ref.assetId} width={p.ref.width} height={p.ref.height} maxH={160} ai={p.ref.ai} clickToZoom /> : <CanvasPreview canvas={p.canvas} />}
         </div>
         <div className="fig-reuse-opts" role="radiogroup">
           {REUSE_OPTIONS.map((o) => (
@@ -373,7 +373,7 @@ export function FigureAttach({ card, blockedReason, notify, aiReady = { ok: fals
       </label>
       {q.figure?.image ? (
         <div className="fig-current">
-          <FigureImage assetId={q.figure.image.assetId} width={q.figure.image.width} height={q.figure.image.height} maxH={200} scale={q.figure.image.scale} />
+          <FigureImage assetId={q.figure.image.assetId} width={q.figure.image.width} height={q.figure.image.height} maxH={200} scale={q.figure.image.scale} ai={q.figure.image.ai} clickToZoom />
           <FigureSizeControl
             value={q.figure.image.scale}
             disabled={!!block}
@@ -398,7 +398,7 @@ export function FigureAttach({ card, blockedReason, notify, aiReady = { ok: fals
         <p className="muted small">解析中用到的辅助线等画在这里，只出现在教师版 PDF 与题卡答案区，学生版绝不包含。</p>
         {ex && (
           <div className="fig-current">
-            <FigureImage assetId={ex.assetId} width={ex.width} height={ex.height} maxH={160} scale={ex.scale} label="解析图" />
+            <FigureImage assetId={ex.assetId} width={ex.width} height={ex.height} maxH={160} scale={ex.scale} label="解析图" ai={ex.ai} stemSpec={q.figure?.image?.ai?.spec} clickToZoom />
             <FigureSizeControl
               value={ex.scale}
               disabled={!!block}

@@ -287,7 +287,7 @@ export function QuestionInspector({ entry, env, aiReady, notify, examAllowed }: 
           ) : (
             <div className="q-view insp-view">
               <MathText className="q-stem" text={q.stem} />
-              <QuestionFigureView q={q} maxH={220} />
+              <QuestionFigureView q={q} maxH={220} clickToZoom />
               {q.options.length > 0 && (
                 <ol className="q-options">
                   {q.options.map((o) => (
@@ -307,7 +307,7 @@ export function QuestionInspector({ entry, env, aiReady, notify, examAllowed }: 
                   <div className="q-expl">
                     <span className="q-k">解析</span>
                     <MathText text={q.explanation} />
-                    <ExplanationFigureView fig={q.explanationFigure} maxH={180} />
+                    <ExplanationFigureView fig={q.explanationFigure} maxH={180} stemSpec={q.figure?.image?.ai?.spec} clickToZoom />
                   </div>
                 </div>
               ) : (
@@ -364,7 +364,7 @@ export function QuestionInspector({ entry, env, aiReady, notify, examAllowed }: 
             <FigureAttach card={card} notify={notify} aiReady={tutorialBoard ? { ok: false, reason: '演示教程中不使用 AI' } : aiReady} blockedReason={dirty ? '题目文字有未保存的修改：请先保存或放弃，再挂图。' : undefined} />
           ) : (
             <div className="insp-sec">
-              <QuestionFigureView q={q} maxH={260} />
+              <QuestionFigureView q={q} maxH={260} clickToZoom />
               {item && q.figure?.image && (
                 <div className="insp-row">
                   <span>题图位置</span>
@@ -396,7 +396,7 @@ export function QuestionInspector({ entry, env, aiReady, notify, examAllowed }: 
               {q.explanationFigure && (
                 <>
                   <h4>解析图（仅教师版）</h4>
-                  <ExplanationFigureView fig={q.explanationFigure} maxH={200} />
+                  <ExplanationFigureView fig={q.explanationFigure} maxH={200} stemSpec={q.figure?.image?.ai?.spec} clickToZoom />
                   {item && (
                     <FigureSizeControl
                       value={q.explanationFigure.scale}
